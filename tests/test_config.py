@@ -1,0 +1,31 @@
+import unittest
+
+from brainbro_memory.config import Settings
+
+
+class ConfigTests(unittest.TestCase):
+    def setUp(self):
+        self.values = {
+            "BRAINBRO_MCP_URL": "https://brainbro.example/api/mcp",
+            "BRAINBRO_API_TOKEN": "test-secret-token",
+            "BRAINBRO_COLLECTION_ID": "00000000-0000-0000-0000-000000000001",
+        }
+
+    def test_settings(self):
+        settings = Settings.from_reader(self.values.get)
+        self.assertEqual(settings.limit, 5)
+        self.assertNotIn(self.values["BRAINBRO_API_TOKEN"], repr(settings))
+
+    def test_missing_collection(self):
+        self.values.pop("BRAINBRO_COLLECTION_ID")
+        with self.assertRaises(ValueError):
+            Settings.from_reader(self.values.get)
+
+    def test_insecure_remote_rejected(self):
+        self.values["BRAINBRO_MCP_URL"] = "http://192.168.1.10/api/mcp"
+        with self.assertRaises(ValueError):
+            Settings.from_reader(self.values.get)
+
+    def test_loopback_allowed(self):
+        self.values["BRAINBRO_MCP_URL"] = "http://127.0.0.1:8000/api/mcp"
+        self.assertTrue(Settings.from_reader(self.values.get).url.startswith("http://"))
