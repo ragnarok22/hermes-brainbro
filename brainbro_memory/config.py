@@ -1,0 +1,77 @@
+"""Configuration is resolved inside the active Hermes profile."""
+
+from dataclasses import dataclass, field
+from urllib.parse import urlsplit
+from uuid import UUID
+
+
+@dataclass(frozen=True)
+class Settings:
+    url: str
+    token: str = field(repr=False)
+    collection_id: str
+    timeout: float = 3.0
+    limit: int = 5
+
+    @classmethod
+    def from_reader(cls, read):
+        url = (read("BRAINBRO_MCP_URL") or "").strip()
+        token = (read("BRAINBRO_API_TOKEN") or "").strip()
+        collection = (read("BRAINBRO_COLLECTION_ID") or "").strip()
+        if not url or not token or not collection:
+            raise ValueError("Configure BRAINBRO_MCP_URL, BRAINBRO_API_TOKEN and BRAINBRO_COLLECTION_ID.")
+        parsed = urlsplit(url)
+        loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
+        if (
+            not parsed.hostname
+            or parsed.username
+            or parsed.password
+            or parsed.query
+            or parsed.fragment
+            or not parsed.path
+            or (parsed.scheme != "https" and not (parsed.scheme == "http" and loopback))
+        ):
+            raise ValueError("Use an HTTPS MCP endpoint (HTTP is allowed only on loopback).")
+        if any(ord(char) < 33 or ord(char) > 126 for char in token):
+            raise ValueError("Invalid BrainBro token.")
+        timeout = float(read("BRAINBRO_TIMEOUT") or "3")
+        limit = int(read("BRAINBRO_RECALL_LIMIT") or "5")
+        if not 0.25 <= timeout <= 15 or not 1 <= limit <= 10:
+            raise ValueError("Timeout must be 0.25–15 seconds; recall limit must be 1–10.")
+        return cls(url, token, str(UUID(collection)), timeout, limit)
+
+
+def schema():
+    return [
+        {
+            "key": "mcp_url",
+            "description": "BrainBro MCP endpoint (https://your-server/api/mcp)",
+            "env_var": "BRAINBRO_MCP_URL",
+            "required": True,
+        },
+        {
+            "key": "api_token",
+            "description": "BrainBro personal access token",
+            "env_var": "BRAINBRO_API_TOKEN",
+            "secret": True,
+            "required": True,
+        },
+        {
+            "key": "collection_id",
+            "description": "UUID of the dedicated BrainBro collection",
+            "env_var": "BRAINBRO_COLLECTION_ID",
+            "required": True,
+        },
+        {
+            "key": "timeout",
+            "description": "Per-request timeout in seconds (0.25–15)",
+            "env_var": "BRAINBRO_TIMEOUT",
+            "default": "3",
+        },
+        {
+            "key": "recall_limit",
+            "description": "Maximum recalled notes (1–10)",
+            "env_var": "BRAINBRO_RECALL_LIMIT",
+            "default": "5",
+        },
+    ]

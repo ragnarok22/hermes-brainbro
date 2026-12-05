@@ -1,0 +1,102 @@
+import unittest
+from types import SimpleNamespace
+
+from brainbro_memory.store import MemoryStore, memory_body, memory_title
+
+COLLECTION = "00000000-0000-0000-0000-000000000001"
+OTHER = "00000000-0000-0000-0000-000000000002"
+NOTE = "00000000-0000-0000-0000-000000000003"
+
+
+def note(text="Uses uv", collection=COLLECTION, status="organized"):
+    return {
+        "id": NOTE,
+        "kind": "note",
+        "status": status,
+        "title": memory_title("memory", text),
+        "body": memory_body(text),
+        "collections": [{"id": collection}],
+        "version": "v1",
+    }
+
+
+class FakeClient:
+    settings = SimpleNamespace(collection_id=COLLECTION, limit=5)
+
+    def __init__(self, items=None):
+        self.items = items or []
+        self.calls = []
+
+    def call(self, name, args):
+        self.calls.append((name, args))
+        if name == "search_items":
+            return {"items": self.items}
+        if name == "get_items":
+            return {"items": [item for item in self.items if item["id"] in args["ids"]]}
+        if name == "get_item":
+            return self.items[0]
+        if name == "capture":
+            created = note(args["text"].removesuffix(memory_body("")))
+            created.update(title=args["title"], body=args["text"])
+            self.items.append(created)
+            return created
+        if name == "edit_note":
+            item = self.items[0]
+            item.update(title=args["title"], body=args["body"], version="v2")
+            return item
+        if name == "archive":
+            self.items[0]["status"] = "archived"
+            return {}
+        raise AssertionError(name)
+
+
+class StoreTests(unittest.TestCase):
+    def test_scope_and_archive(self):
+        client = FakeClient([note(collection=OTHER), note(status="archived")])
+        self.assertEqual(MemoryStore(client).search("uv"), [])
+        self.assertEqual([name for name, _ in client.calls], ["search_items"])
+
+    def test_recheck_scope_on_full_read(self):
+        client = FakeClient([note()])
+        original = client.call
+
+        def call(name, args):
+            if name == "get_items":
+                return {"items": [note(collection=OTHER)]}
+            return original(name, args)
+
+        client.call = call
+        self.assertEqual(MemoryStore(client).search("uv"), [])
+
+    def test_recall_and_bounded_query(self):
+        client = FakeClient([note()])
+        items = MemoryStore(client).search("x" * 700)
+        self.assertEqual(items[0]["id"], NOTE)
+        self.assertEqual(len(client.calls[0][1]["query"]), 500)
+
+    def test_remember_deduplicates(self):
+        client = FakeClient()
+        store = MemoryStore(client)
+        self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
+        self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
+        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
+
+    def test_replace_uses_version(self):
+        client = FakeClient([note()])
+        MemoryStore(client).replace("memory", "Uses uv", "Uses Ruff")
+        edit = next(args for name, args in client.calls if name == "edit_note")
+        self.assertEqual(edit["version"], "v1")
+        self.assertEqual(edit["body"], memory_body("Uses Ruff"))
+
+    def test_forget_archives(self):
+        client = FakeClient([note()])
+        store = MemoryStore(client)
+        self.assertTrue(store.forget("memory", "Uses uv"))
+        self.assertEqual(store.search("uv"), [])
+
+    def test_never_edits_published_note(self):
+        item = note()
+        item["published_at"] = "2026-01-01"
+        client = FakeClient([item])
+        self.assertFalse(MemoryStore(client).forget("memory", "Uses uv"))
+        self.assertNotIn("archive", [name for name, _ in client.calls])

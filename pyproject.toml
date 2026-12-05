@@ -1,0 +1,30 @@
+[project]
+name = "hermes-brainbro"
+version = "0.1.0"
+description = "BrainBro memory provider for Hermes Agent"
+readme = "README.md"
+requires-python = ">=3.11"
+dependencies = []
+
+[project.urls]
+Repository = "https://github.com/ragnarok22/hermes-brainbro"
+
+[project.entry-points."hermes_agent.memory_providers"]
+brainbro = "brainbro_memory.provider:BrainBroMemoryProvider"
+
+[build-system]
+requires = ["hatchling>=1.26"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["brainbro_memory"]
+
+[dependency-groups]
+dev = ["ruff>=0.11,<1"]
+
+[tool.ruff]
+target-version = "py311"
+line-length = 100
+
+[tool.ruff.lint]
+select = ["E4", "E7", "E9", "F", "I"]
