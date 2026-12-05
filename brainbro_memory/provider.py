@@ -117,7 +117,8 @@ class BrainBroMemoryProvider(MemoryProvider):
         return None
 
     def get_tool_schemas(self):
-        return TOOLS if self._writable else TOOLS[:1]
+        # Hermes collects schemas before initialize(). Enforce the write gate at dispatch.
+        return TOOLS
 
     def handle_tool_call(self, tool_name, args, **kwargs):
         if not self._store:
@@ -142,7 +143,9 @@ class BrainBroMemoryProvider(MemoryProvider):
             return json.dumps({"success": archived, "archived": archived, "deleted": False})
         except BrainBroError:
             logger.warning("BrainBro tool failed.")
-            return json.dumps({"error": "BrainBro request failed; check connectivity and permissions."})
+            return json.dumps(
+                {"error": "BrainBro request failed; check connectivity and permissions."}
+            )
 
     def on_memory_write(self, action, target, content, metadata=None):
         if not self._store or not self._writable or target not in {"memory", "user"}:

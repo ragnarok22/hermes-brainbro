@@ -71,6 +71,10 @@ class ProviderTests(unittest.TestCase):
         self.assertIn("error", result)
         self.provider._store.remember.assert_not_called()
 
+    def test_schemas_available_before_initialize(self):
+        other = self.module.BrainBroMemoryProvider()
+        self.assertEqual(len(other.get_tool_schemas()), 3)
+
     def test_instances_not_shared(self):
         other = self.module.BrainBroMemoryProvider()
         self.assertIsNone(other._store)

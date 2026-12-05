@@ -63,7 +63,7 @@ Install [uv](https://docs.astral.sh/uv/), then:
 ```bash
 uv sync
 uv run ruff check .
-uv run ruff format --check .
+uv run ruff format .
 uv run python -m unittest discover -s tests
 uv build
 ```

@@ -46,7 +46,7 @@ class FakeClient:
             return item
         if name == "archive":
             self.items[0]["status"] = "archived"
-            return {}
+            return {"items": [self.items[0]]}
         raise AssertionError(name)
 
 

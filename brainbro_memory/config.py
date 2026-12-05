@@ -19,7 +19,9 @@ class Settings:
         token = (read("BRAINBRO_API_TOKEN") or "").strip()
         collection = (read("BRAINBRO_COLLECTION_ID") or "").strip()
         if not url or not token or not collection:
-            raise ValueError("Configure BRAINBRO_MCP_URL, BRAINBRO_API_TOKEN and BRAINBRO_COLLECTION_ID.")
+            raise ValueError(
+                "Configure BRAINBRO_MCP_URL, BRAINBRO_API_TOKEN and BRAINBRO_COLLECTION_ID."
+            )
         parsed = urlsplit(url)
         loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         if (

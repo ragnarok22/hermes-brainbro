@@ -48,6 +48,7 @@ class MemoryStore:
             and item.get("kind") == "note"
             and item.get("status") != "archived"
             and valid_id(item.get("id")) is not None
+            and isinstance(item.get("collections"), list)
             and any(
                 isinstance(collection, dict)
                 and collection.get("id") == self.settings.collection_id
@@ -73,7 +74,7 @@ class MemoryStore:
             if not self._allowed(item):
                 continue
             title = str(item.get("title") or "")[:200]
-            body = str(item.get("body") or "")[: min(2000, remaining - len(title))]
+            body = str(item.get("body") or "")[: min(2000, max(0, remaining - len(title)))]
             remaining -= len(title) + len(body)
             output.append({"id": item["id"], "title": title, "body": body})
             if remaining <= 200:
@@ -93,9 +94,7 @@ class MemoryStore:
         if not candidates:
             return None
         result = self.client.call("get_items", {"ids": [item["id"] for item in candidates]})
-        matches = [
-            item for item in result.get("items", []) if self._matches(item, title, body)
-        ]
+        matches = [item for item in result.get("items", []) if self._matches(item, title, body)]
         if len(matches) > 1:
             raise BrainBroError("Ambiguous BrainBro memory; resolve duplicates in the app.")
         return matches[0] if matches else None
@@ -165,6 +164,13 @@ class MemoryStore:
             if not item:
                 return False
             # Archive is not deletion; archived notes never enter recall.
-            self.client.call("archive", {"item_ids": [item["id"]]})
+            result = self.client.call("archive", {"item_ids": [item["id"]]})
+            if not any(
+                isinstance(note, dict)
+                and note.get("id") == item["id"]
+                and note.get("status") == "archived"
+                for note in result.get("items", [])
+            ):
+                raise BrainBroError("BrainBro archive could not be verified.")
             self._recent.pop(memory_title(target, text), None)
             return True
