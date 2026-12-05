@@ -1,6 +1,7 @@
 import unittest
 from types import SimpleNamespace
 
+from brainbro_memory.client import BrainBroError
 from brainbro_memory.store import MemoryStore, memory_body, memory_title
 
 COLLECTION = "00000000-0000-0000-0000-000000000001"
@@ -32,7 +33,9 @@ class FakeClient:
         if name == "search_items":
             return {"items": self.items}
         if name == "get_items":
-            return {"items": [item for item in self.items if item["id"] in args["ids"]]}
+            items = [item for item in self.items if item["id"] in args["ids"]]
+            found = {item["id"] for item in items}
+            return {"items": items, "missing": [id_ for id_ in args["ids"] if id_ not in found]}
         if name == "get_item":
             return self.items[0]
         if name == "capture":
@@ -79,6 +82,60 @@ class StoreTests(unittest.TestCase):
         store = MemoryStore(client)
         self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
         self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
+        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
+
+    def test_deleted_cached_note_can_be_saved_again(self):
+        client = FakeClient()
+        store = MemoryStore(client)
+        store.remember("memory", "Uses uv")
+        client.items.clear()
+        original = client.call
+
+        def call(name, args):
+            result = original(name, args)
+            if name == "capture":
+                result["id"] = "00000000-0000-0000-0000-000000000004"
+            return result
+
+        client.call = call
+        self.assertEqual(
+            store.remember("memory", "Uses uv"), "00000000-0000-0000-0000-000000000004"
+        )
+        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 2)
+
+    def test_cached_note_remote_error_does_not_capture(self):
+        client = FakeClient()
+        store = MemoryStore(client)
+        store.remember("memory", "Uses uv")
+        original = client.call
+
+        def call(name, args):
+            if name == "get_items":
+                raise BrainBroError("BrainBro rejected get_items.")
+            return original(name, args)
+
+        client.call = call
+        with self.assertRaises(BrainBroError):
+            store.remember("memory", "Uses uv")
+        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
+        client.call = original
+        self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
+        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
+
+    def test_malformed_cached_note_response_does_not_capture(self):
+        client = FakeClient()
+        store = MemoryStore(client)
+        store.remember("memory", "Uses uv")
+        original = client.call
+
+        def call(name, args):
+            if name == "get_items":
+                return {"items": [], "missing": []}
+            return original(name, args)
+
+        client.call = call
+        with self.assertRaises(BrainBroError):
+            store.remember("memory", "Uses uv")
         self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
 
     def test_replace_uses_version(self):

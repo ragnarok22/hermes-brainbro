@@ -86,10 +86,26 @@ class MemoryStore:
         body = memory_body(text)
         cached = self._recent.get(title)
         if cached:
-            item = self.client.call("get_item", {"id": cached})
-            if self._matches(item, title, body):
-                return item
-            self._recent.pop(title, None)
+            # get_items reports missing IDs explicitly. Unlike get_item, it lets
+            # us distinguish a deleted note from a permission or transport error.
+            result = self.client.call("get_items", {"ids": [cached]})
+            items = result.get("items")
+            missing = result.get("missing")
+            if not isinstance(items, list) or not isinstance(missing, list):
+                raise BrainBroError("Invalid BrainBro cached-note response.")
+            if missing == [cached] and not items:
+                self._recent.pop(title, None)
+            elif (
+                not missing
+                and len(items) == 1
+                and isinstance(items[0], dict)
+                and items[0].get("id") == cached
+            ):
+                if self._matches(items[0], title, body):
+                    return items[0]
+                self._recent.pop(title, None)
+            else:
+                raise BrainBroError("Invalid BrainBro cached-note response.")
         candidates = [item for item in self._candidates(title) if item.get("title") == title]
         if not candidates:
             return None
