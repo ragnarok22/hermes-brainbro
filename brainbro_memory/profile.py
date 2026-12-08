@@ -100,7 +100,11 @@ def write_profile_config(values: dict, hermes_home: str) -> None:
     # Take the same lock as Hermes' CLI and other .env writers, including during validation.
     with _env_write_lock(path):
         owned = _profile_env(home)
-        Settings.from_reader((owned | updates).get)
+        candidate = Settings.from_reader((owned | updates).get)
+        previous_url = owned.get("BRAINBRO_MCP_URL", "").strip()
+        previous_token = owned.get("BRAINBRO_API_TOKEN", "").strip()
+        if previous_url and candidate.url != previous_url and previous_token == candidate.token:
+            raise ValueError("Changing the MCP endpoint requires a new API token.")
         for name, value in updates.items():
             if "${" in value or normalize_env_value_for_write(name, value) != value:
                 raise ValueError(f"{name} must be a literal single-line value.")
@@ -118,7 +122,7 @@ def _replace_env_fields(path: Path, updates: dict[str, str], expected: dict[str,
             path, "rb", opener=lambda name, flags: os.open(name, flags | os.O_NOFOLLOW)
         ) as env:
             original = env.read()
-            mode = stat.S_IMODE(os.fstat(env.fileno()).st_mode)
+            mode = stat.S_IMODE(os.fstat(env.fileno()).st_mode) & 0o600
     except FileNotFoundError:
         original = b""
         mode = 0o600

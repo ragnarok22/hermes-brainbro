@@ -17,9 +17,20 @@ def fingerprint(title):
     return hashlib.sha256(title.encode("utf-8")).hexdigest()
 
 
-def open_private(path):
+def open_private(path, *, create=True, exclusive=False):
     try:
-        descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
+        flags = os.O_RDWR | os.O_NOFOLLOW
+        if create:
+            flags |= os.O_CREAT
+        if exclusive:
+            flags |= os.O_EXCL
+        descriptor = os.open(path, flags, 0o600)
+    except FileExistsError:
+        if exclusive:
+            raise
+        raise BrainBroError(
+            "BrainBro state file is unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+        ) from None
     except OSError:
         raise BrainBroError(
             "BrainBro state file is unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
@@ -56,6 +67,8 @@ class Outbox:
         scope = fingerprint(settings.url + "\n" + settings.collection_id)
         self.path = directory / (scope + ".sqlite3")
         self.lock_path = directory / (scope + ".lock")
+        self.guard_path = directory / (scope + ".guard")
+        self._initialize_guard(directory)
         os.close(open_private(self.path))
         os.close(open_private(self.lock_path))
         with self.transaction() as db:
@@ -74,6 +87,94 @@ class Outbox:
                 "CREATE TABLE IF NOT EXISTS generation (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"
             )
             db.execute("INSERT OR IGNORE INTO generation VALUES (1, 0)")
+
+    def _initialize_guard(self, directory):
+        # Create a fixed-size, private marker before any local mutation. Keeping
+        # it independent of SQLite protects recall even when SQLite cannot commit.
+        try:
+            descriptor = open_private(self.guard_path, exclusive=True)
+        except FileExistsError:
+            return
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX)
+            self._set_guard(descriptor, b"0")
+            parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
+            try:
+                os.fsync(parent)
+            finally:
+                os.close(parent)
+        except OSError:
+            raise BrainBroError(
+                "BrainBro recall guard unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+            ) from None
+        finally:
+            os.close(descriptor)
+
+    @staticmethod
+    def _set_guard(descriptor, state):
+        if os.pwrite(descriptor, state, 0) != 1:
+            raise OSError("Could not write recall guard.")
+        os.fsync(descriptor)
+
+    @contextmanager
+    def _guard(self, *, exclusive=False):
+        descriptor = open_private(self.guard_path, create=False)
+        try:
+            mode = fcntl.LOCK_EX if exclusive else fcntl.LOCK_SH | fcntl.LOCK_NB
+            fcntl.flock(descriptor, mode)
+            yield descriptor
+        except BlockingIOError:
+            raise BrainBroError(
+                "BrainBro recall guard is busy.", code=ErrorCode.RECALL_BLOCKED
+            ) from None
+        except OSError:
+            raise BrainBroError(
+                "BrainBro recall guard unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+            ) from None
+        finally:
+            os.close(descriptor)
+
+    def _require_clean(self, descriptor):
+        if os.pread(descriptor, 2, 0) != b"0":
+            raise BrainBroError(
+                "BrainBro recall requires reconciliation.", code=ErrorCode.RECALL_BLOCKED
+            )
+
+    def ensure_recall(self):
+        with self._guard() as descriptor:
+            self._require_clean(descriptor)
+
+    def recall_blocked(self):
+        try:
+            self.ensure_recall()
+        except BrainBroError:
+            return True
+        return False
+
+    def block_recall(self):
+        with self._guard(exclusive=True) as descriptor:
+            self._set_guard(descriptor, b"1")
+
+    @contextmanager
+    def _protect_mutation(self, hide):
+        if not hide:
+            yield
+            return
+        with self._guard(exclusive=True) as descriptor:
+            was_clean = os.pread(descriptor, 2, 0) == b"0"
+            # Dirty before SQLite writes; clear only after a committed mutation
+            # and never erase an existing reconciliation requirement.
+            self._set_guard(descriptor, b"1")
+            yield
+            if was_clean:
+                self._set_guard(descriptor, b"0")
+
+    def clear_recall_after_reconciliation(self):
+        # Host administrator only: no agent tool or RPC can call this method.
+        with self._guard(exclusive=True) as descriptor, self.transaction() as db:
+            if db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]:
+                raise BrainBroError("Reconcile all pending operations before clearing recall.")
+            self._set_guard(descriptor, b"0")
 
     @contextmanager
     def transaction(self):
@@ -96,7 +197,7 @@ class Outbox:
 
     def enqueue(self, payload, *, hide=None, unhide=None, remote=True):
         operation = str(uuid4())
-        with self.transaction() as db:
+        with self._protect_mutation(hide), self.transaction() as db:
             db.execute("UPDATE generation SET n=n+1 WHERE id=1")
             generation = db.execute("SELECT n FROM generation WHERE id=1").fetchone()[0]
             if hide:
@@ -123,9 +224,11 @@ class Outbox:
 
     def filter_visible(self, notes):
         if not notes:
+            self.ensure_recall()
             return []
         fingerprints = [fingerprint(note["title"]) for note in notes]
-        with self.transaction() as db:
+        with self._guard() as descriptor, self.transaction() as db:
+            self._require_clean(descriptor)
             # Only inspect these bounded candidates, not the entire tombstone history.
             # Values are bound parameters; placeholders contain no user input.
             placeholders = ",".join("?" for _ in fingerprints)
@@ -141,6 +244,31 @@ class Outbox:
                 for note, identity in zip(notes, fingerprints, strict=True)
                 if identity not in hidden
             ]
+
+    def queue_summary(self, *, offset=0, limit=20):
+        """Metadata only; never return queued memory text."""
+        with self.transaction() as db:
+            rows = db.execute(
+                "SELECT seq, operation, payload, last_error FROM queue "
+                "ORDER BY seq LIMIT ? OFFSET ?",
+                (limit + 1, offset),
+            ).fetchall()
+            entries = []
+            for seq, operation, payload, error in rows[:limit]:
+                value = json.loads(payload)
+                entries.append(
+                    {
+                        "sequence": seq,
+                        "operation_id": operation,
+                        "action": value["action"],
+                        "target": value["target"],
+                        "last_error": error,
+                    }
+                )
+            return {
+                "items": entries,
+                "next_offset": offset + limit if len(rows) > limit else None,
+            }
 
     def pending(self):
         return self.sync_status()[0]

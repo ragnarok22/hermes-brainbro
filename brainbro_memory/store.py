@@ -3,6 +3,7 @@
 import hashlib
 import logging
 import time
+from urllib.parse import urlsplit, urlunsplit
 from uuid import UUID
 
 from .client import BrainBroError, ErrorCode
@@ -51,6 +52,9 @@ class MemoryStore:
     def _call(self, name, arguments):
         return self.client.call(name, {"collection_id": self.settings.collection_id, **arguments})
 
+    def block_recall(self):
+        self.outbox.block_recall()
+
     def sync_status(self) -> dict:
         """Read just the queue summary, including the current head's persisted error."""
         try:
@@ -66,6 +70,7 @@ class MemoryStore:
             "local_queue_available": pending is not None,
             "last_sync_failed": last_error is not None,
             "last_sync_error": last_error,
+            "recall_blocked": self.outbox.recall_blocked(),
         }
 
     def status(self):
@@ -101,6 +106,7 @@ class MemoryStore:
                 "collection_verified": False,
                 "server_writable": None,
                 "ready": False,
+                "features": [],
                 "latency_ms": round((time.monotonic() - start) * 1000),
                 "error_code": exc.code.value,
                 "http_status": exc.http_status,
@@ -115,7 +121,12 @@ class MemoryStore:
             "authenticated": True,
             "collection_verified": True,
             "server_writable": remote["writable"],
-            "ready": local["local_queue_available"] and (not self.writable or remote["writable"]),
+            "ready": (
+                local["local_queue_available"]
+                and not local["recall_blocked"]
+                and (not self.writable or remote["writable"])
+            ),
+            "features": self._features(remote),
             "latency_ms": round((time.monotonic() - start) * 1000),
         }
 
@@ -123,6 +134,7 @@ class MemoryStore:
         query = normalize_query(query)
         if not query:
             return []
+        self.outbox.ensure_recall()
         result = self._call("memory_search", {"query": query, "limit": self.settings.limit})
         items = result.get("items")
         if not isinstance(items, list) or len(items) > self.settings.limit:
@@ -149,6 +161,73 @@ class MemoryStore:
             if remaining <= 200:
                 break
         return output
+
+    @staticmethod
+    def _features(status):
+        features = status.get("features", [])
+        if not isinstance(features, list):
+            return []
+        return [name for name in ("browse", "detail", "stats") if name in features]
+
+    def _feature_call(self, feature, method, arguments):
+        self.outbox.ensure_recall()
+        status = self.status()
+        if not status["connected"]:
+            raise BrainBroError("Could not verify the scoped connection.")
+        if feature not in status["features"]:
+            raise BrainBroError("This backend does not support the requested browsing feature.")
+        return self._call(method, arguments)
+
+    def _note(self, item, *, body_limit):
+        try:
+            note_id = str(UUID(item["id"]))
+            title, body = item["title"], item["body"]
+            if not isinstance(title, str) or not isinstance(body, str) or len(body) > body_limit:
+                raise ValueError
+        except (KeyError, TypeError, ValueError, AttributeError):
+            raise BrainBroError(
+                "Invalid scoped note.", code=ErrorCode.INVALID_RESPONSE
+            ) from None
+        # Use the administrator-configured origin, not a URL supplied by a note.
+        endpoint = urlsplit(self.settings.url)
+        url = urlunsplit((endpoint.scheme, endpoint.netloc, f"/notes/{note_id}", "", ""))
+        return {"id": note_id, "title": title, "body": body, "url": url}
+
+    def browse(self, *, offset, limit):
+        result = self._feature_call(
+            "browse", "memory_list", {"offset": offset, "limit": limit}
+        )
+        items, next_offset = result.get("items"), result.get("next_offset")
+        if (
+            not isinstance(items, list)
+            or len(items) > limit
+            or (next_offset is not None and (
+                type(next_offset) is not int or next_offset != offset + limit
+            ))
+        ):
+            raise BrainBroError("Invalid scoped page.", code=ErrorCode.INVALID_RESPONSE)
+        notes = [self._note(item, body_limit=2000) for item in items]
+        return {"items": self.outbox.filter_visible(notes), "next_offset": next_offset}
+
+    def detail(self, note_id):
+        result = self._feature_call("detail", "memory_detail", {"id": note_id})
+        note = self._note(result, body_limit=100000)
+        if note["id"] != note_id or type(result.get("truncated")) is not bool:
+            raise BrainBroError("Invalid scoped detail.", code=ErrorCode.INVALID_RESPONSE)
+        if not self.outbox.filter_visible([note]):
+            raise BrainBroError("This note is suppressed locally.", code=ErrorCode.RECALL_BLOCKED)
+        return {**note, "truncated": result["truncated"]}
+
+    def stats(self):
+        result = self._feature_call("stats", "memory_stats", {})
+        count = result.get("organized_notes")
+        if type(count) is not int or count < 0:
+            raise BrainBroError("Invalid scoped statistics.", code=ErrorCode.INVALID_RESPONSE)
+        self.outbox.ensure_recall()
+        return {"remote_organized_notes": count, **self.sync_status()}
+
+    def queue_page(self, *, offset, limit):
+        return self.outbox.queue_summary(offset=offset, limit=limit)
 
     def _send(self, operation, payload):
         result = self._call("memory_apply", {"operation_id": operation, **payload})
