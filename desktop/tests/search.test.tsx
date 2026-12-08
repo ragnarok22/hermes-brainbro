@@ -44,7 +44,7 @@ function search() {
   fireEvent.change(screen.getByRole('searchbox'), {
     target: { value: 'A saved detail' },
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Search', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
 }
 
 test('uses the registered route and clears private results on agent change', async () => {
