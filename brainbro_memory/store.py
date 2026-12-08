@@ -175,7 +175,10 @@ class MemoryStore:
         if not status["connected"]:
             raise BrainBroError("Could not verify the scoped connection.")
         if feature not in status["features"]:
-            raise BrainBroError("This backend does not support the requested browsing feature.")
+            raise BrainBroError(
+                "This backend does not support the requested browsing feature.",
+                code=ErrorCode.UNSUPPORTED_FEATURE,
+            )
         return self._call(method, arguments)
 
     def _note(self, item, *, body_limit):
@@ -224,7 +227,7 @@ class MemoryStore:
         if type(count) is not int or count < 0:
             raise BrainBroError("Invalid scoped statistics.", code=ErrorCode.INVALID_RESPONSE)
         self.outbox.ensure_recall()
-        return {"remote_organized_notes": count, **self.sync_status()}
+        return {"remote_organized_notes": count, "pending": self.outbox.pending()}
 
     def queue_page(self, *, offset, limit):
         return self.outbox.queue_summary(offset=offset, limit=limit)

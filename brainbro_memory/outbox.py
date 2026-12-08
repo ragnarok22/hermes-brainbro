@@ -97,7 +97,8 @@ class Outbox:
             return
         try:
             fcntl.flock(descriptor, fcntl.LOCK_EX)
-            self._set_guard(descriptor, b"0")
+            if os.fstat(descriptor).st_size == 0:
+                self._set_guard(descriptor, b"0")
             parent = os.open(directory, os.O_RDONLY | os.O_DIRECTORY)
             try:
                 os.fsync(parent)
@@ -114,6 +115,7 @@ class Outbox:
     def _set_guard(descriptor, state):
         if os.pwrite(descriptor, state, 0) != 1:
             raise OSError("Could not write recall guard.")
+        os.ftruncate(descriptor, 1)
         os.fsync(descriptor)
 
     @contextmanager
@@ -255,14 +257,22 @@ class Outbox:
             ).fetchall()
             entries = []
             for seq, operation, payload, error in rows[:limit]:
-                value = json.loads(payload)
+                try:
+                    value = json.loads(payload)
+                    action, target = value["action"], value["target"]
+                    if action not in ("add", "replace", "remove") or target not in ("user", "memory"):
+                        raise ValueError
+                except (ValueError, TypeError, KeyError):
+                    raise BrainBroError(
+                        "Invalid local queue record.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+                    ) from None
                 entries.append(
                     {
                         "sequence": seq,
                         "operation_id": operation,
-                        "action": value["action"],
-                        "target": value["target"],
-                        "last_error": error,
+                        "action": action,
+                        "target": target,
+                        "last_error": error if error in ErrorCode._value2member_map_ else None,
                     }
                 )
             return {

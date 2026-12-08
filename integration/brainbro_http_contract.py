@@ -74,8 +74,15 @@ def test_real_http_contract(live_server, user, tmp_path):
     restored.replay()
     replacement = restored.search("replacement")[0]
     assert replacement["body"].startswith("Synthetic replacement fact")
+    page = restored.browse(offset=0, limit=1)
+    assert page["items"][0]["id"] == replacement["id"]
+    assert restored.detail(replacement["id"])["body"].startswith("Synthetic replacement fact")
+    assert restored.stats()["remote_organized_notes"] == 1
     restored.forget("memory", "Synthetic replacement fact")
     assert restored.search("replacement") == []
+    assert restored.browse(offset=0, limit=10)["items"] == []
+    with pytest.raises(BrainBroError):
+        restored.detail(replacement["id"])
     restored.replay()
     assert Item.objects.get(pk=replacement["id"]).status == Item.Status.ARCHIVED
     assert not Item.objects.filter(collections=collection).exists()

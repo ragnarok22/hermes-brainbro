@@ -33,6 +33,15 @@ def _profile_store(profile: object, *, primary: bool) -> tuple[Path, MemoryStore
     return home, MemoryStore(BrainBroClient(settings), home, primary=primary)
 
 
+def _assert_current(home, store):
+    try:
+        if profile_settings(home) == store.settings:
+            return
+    except ValueError:
+        pass
+    raise DesktopError("configuration_changed", "BrainBro settings changed.")
+
+
 def _failed(error: DesktopError) -> dict:
     return {"success": False, "code": error.code, "error": str(error)}
 
@@ -48,8 +57,10 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
             DesktopError("invalid_arguments", "Enter a search query of 1–500 characters.")
         )
     try:
-        _, store = _profile_store(params.get("profile"), primary=False)
-        return {"success": True, "items": store.search(query)}
+        home, store = _profile_store(params.get("profile"), primary=False)
+        items = store.search(query)
+        _assert_current(home, store)
+        return {"success": True, "items": items}
     except DesktopError as error:
         return _failed(error)
     except BrainBroError as error:
@@ -62,8 +73,9 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
 
 def status_rpc(params: dict, *, session_id: str | None = None) -> dict:
     try:
-        _, store = _profile_store(params.get("profile"), primary=True)
+        home, store = _profile_store(params.get("profile"), primary=True)
         status = store.status()
+        _assert_current(home, store)
         status.pop("collection_id")
         return {"success": True, "status": status}
     except DesktopError as error:
@@ -74,8 +86,10 @@ def status_rpc(params: dict, *, session_id: str | None = None) -> dict:
 
 def sync_status_rpc(params: dict, *, session_id: str | None = None) -> dict:
     try:
-        _, store = _profile_store(params.get("profile"), primary=True)
-        return {"success": True, "sync": store.sync_status()}
+        home, store = _profile_store(params.get("profile"), primary=True)
+        sync = store.sync_status()
+        _assert_current(home, store)
+        return {"success": True, "sync": sync}
     except DesktopError as error:
         return _failed(error)
     except BrainBroError:
@@ -105,13 +119,9 @@ def retry_sync_rpc(params: dict, *, session_id: str | None = None) -> dict:
             )
         if status["server_writable"] is not True:
             return _failed(DesktopError("read_only_token", "The collection token is read only."))
-        try:
-            if profile_settings(home) != store.settings:
-                raise ValueError
-        except ValueError:
-            return _failed(DesktopError("configuration_changed", "BrainBro settings changed."))
-
+        _assert_current(home, store)
         applied = store.replay()
+        _assert_current(home, store)
         return {"success": True, "applied": applied, "sync": store.sync_status()}
     except DesktopError as error:
         return _failed(error)
@@ -147,13 +157,10 @@ def _read_rpc(params, operation):
         else:
             result = store.stats()
         # Refuse results if an administrator changed the profile during the request.
-        if profile_settings(home) != store.settings:
-            raise DesktopError("configuration_changed", "BrainBro settings changed.")
+        _assert_current(home, store)
         return {"success": True, **result}
     except DesktopError as error:
         return _failed(error)
-    except ValueError:
-        return _failed(DesktopError("configuration_changed", "BrainBro settings changed."))
     except BrainBroError as error:
         return _failed(
             DesktopError(error.code.value, "BrainBro read failed; check saved settings and backend support.")
