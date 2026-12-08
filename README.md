@@ -61,11 +61,14 @@ The endpoint uses TLS, except HTTP on loopback. Redirects and implicit HTTP prox
 Install [uv](https://docs.astral.sh/uv/), then:
 
 ```bash
-uv sync
+uv sync --locked
 uv run ruff check .
-uv run ruff format .
+uv run ruff format --check .
+uv run ty check
 uv run python -m unittest discover -s tests
 uv build
 ```
+
+To apply formatting locally, run `uv run ruff format .`.
 
 The unit tests use a mock MCP server interface and a minimal Hermes contract fixture; an end-to-end test requires a running Hermes and BrainBro instance with a disposable collection. Do not use a production token for integration tests.

@@ -156,14 +156,18 @@ class BrainBroMemoryProvider(MemoryProvider):
             elif action in {"replace", "remove"}:
                 previous = (metadata or {}).get("previous_content")
                 if not isinstance(previous, str) or not previous.strip():
-                    logger.warning("Skipping BrainBro mutation without authoritative previous content.")
+                    logger.warning(
+                        "Skipping BrainBro mutation without authoritative previous content."
+                    )
                     return
                 if action == "replace":
                     self._store.replace(target, previous, content)
                 else:
                     self._store.forget(target, previous)
         except BrainBroError:
-            logger.warning("BrainBro memory mirror failed; the native memory remains authoritative.")
+            logger.warning(
+                "BrainBro memory mirror failed; the native memory remains authoritative."
+            )
 
     def shutdown(self):
         self._store = None

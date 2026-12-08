@@ -50,8 +50,7 @@ class MemoryStore:
             and valid_id(item.get("id")) is not None
             and isinstance(item.get("collections"), list)
             and any(
-                isinstance(collection, dict)
-                and collection.get("id") == self.settings.collection_id
+                isinstance(collection, dict) and collection.get("id") == self.settings.collection_id
                 for collection in item.get("collections", [])
             )
         )
