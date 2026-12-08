@@ -1,10 +1,10 @@
 """Generate the release feed and notes for a verified Git revision."""
 
 import argparse
-from datetime import datetime, timezone
-from pathlib import Path
 import re
 import tomllib
+from datetime import datetime, timezone
+from pathlib import Path
 
 import yaml
 

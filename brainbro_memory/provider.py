@@ -19,7 +19,7 @@ logger = logging.getLogger(__name__)
 TOOLS = [
     {
         "name": "brainbro_status",
-        "description": "Check the scoped connection and pending synchronization without changing memory.",
+        "description": "Check scoped connection and pending synchronization without changing memory.",
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -68,6 +68,7 @@ class BrainBroMemoryProvider(MemoryProvider):
         self._writable = False
         self._primary = False
         self._last_count = 0
+        self._recall_disabled = False
 
     @property
     def name(self):
@@ -103,7 +104,7 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def prefetch(self, query, *, session_id=""):
         self._last_count = 0
-        if not self._store or is_trivial_prompt(query):
+        if self._recall_disabled or not self._store or is_trivial_prompt(query):
             return ""
         try:
             notes = self._store.search(query)
@@ -134,6 +135,8 @@ class BrainBroMemoryProvider(MemoryProvider):
             if tool_name == "brainbro_status":
                 return json.dumps(self._store.status())
             if tool_name == "brainbro_search":
+                if self._recall_disabled:
+                    return json.dumps({"error": "External recall is disabled; local state needs review."})
                 query = args.get("query")
                 if not isinstance(query, str) or not query.strip():
                     return json.dumps({"error": "A non-empty query is required."})
@@ -165,14 +168,19 @@ class BrainBroMemoryProvider(MemoryProvider):
             elif action in {"replace", "remove"}:
                 previous = (metadata or {}).get("previous_content")
                 if not isinstance(previous, str) or not previous.strip():
-                    logger.warning("Skipping BrainBro mutation without authoritative previous content.")
+                    logger.warning(
+                        "Skipping BrainBro mutation without authoritative previous content."
+                    )
                     return
                 if action == "replace":
                     self._store.replace(target, previous, content)
                 else:
                     self._store.forget(target, previous)
         except BrainBroError:
-            logger.warning("BrainBro local queue unavailable; the native memory remains authoritative.")
+            logger.warning(
+                "BrainBro local queue unavailable; external recall disabled for this session."
+            )
+            self._recall_disabled = True
 
     def sync_turn(self, user_content, assistant_content, **kwargs):
         # Do not export conversations. Only replay a previously persisted operation.

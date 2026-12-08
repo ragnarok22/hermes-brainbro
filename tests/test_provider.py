@@ -19,12 +19,14 @@ class ProviderTests(unittest.TestCase):
         # Minimal Hermes contract: no live Hermes install needed for unit tests.
         agent = types.ModuleType("agent")
         memory = types.ModuleType("agent.memory_provider")
-        memory.MemoryProvider = type("MemoryProvider", (), {})
-        memory.RecallStatus = RecallStatus
-        memory.is_trivial_prompt = lambda query: not query or query == "hi"
+        memory.__dict__.update(
+            MemoryProvider=type("MemoryProvider", (), {}),
+            RecallStatus=RecallStatus,
+            is_trivial_prompt=lambda query: not query or query == "hi",
+        )
         cli = types.ModuleType("hermes_cli")
         config = types.ModuleType("hermes_cli.config")
-        config.get_env_value = lambda key: None
+        config.__dict__.update(get_env_value=lambda key: None)
         self.modules = patch.dict(
             sys.modules,
             {

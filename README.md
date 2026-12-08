@@ -37,9 +37,10 @@ Use a reviewed immutable SHA with `hermes -p brainbro-test plugins install ragna
 ## Development
 
 ```sh
-uv sync
+uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
+uv run ty check
 uv run pytest --cov=brainbro_memory --cov-report=term-missing
 uv build
 ```

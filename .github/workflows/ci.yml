@@ -20,15 +20,24 @@ jobs:
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
         with:
           python-version: ${{ matrix.python }}
-      - run: uv sync
-      - run: uv run ruff check .
-      - run: uv run ruff format --check .
-      - run: uv run pytest --cov --cov-report=term-missing
-      - run: uv build
-      - run: uv run ty check brainbro_memory/config.py brainbro_memory/client.py
+      - run: uv sync --locked
+      - run: uv run --no-sync ruff check .
+      - name: Format check (show differences)
+        if: always() && !cancelled()
+        run: uv run --no-sync ruff format --diff .
+      - name: Unit tests and coverage
+        if: always() && !cancelled()
+        run: uv run --no-sync pytest --cov --cov-report=term-missing
+      - name: Build wheel and sdist
+        if: always() && !cancelled()
+        run: uv build
+      - name: Type check
+        if: always() && !cancelled()
+        run: uv run --no-sync ty check
       - name: Audit dependencies
+        if: always() && !cancelled()
         run: |
-          uv export --all-groups --no-hashes --format requirements-txt --no-emit-project --output-file "$RUNNER_TEMP/requirements-audit.txt"
+          uv export --locked --all-groups --no-hashes --format requirements-txt --no-emit-project --output-file "$RUNNER_TEMP/requirements-audit.txt"
           uvx --python 3.11 --from pip-audit==2.9.0 pip-audit --no-deps --disable-pip --requirement "$RUNNER_TEMP/requirements-audit.txt"
 
   hermes-contract:
