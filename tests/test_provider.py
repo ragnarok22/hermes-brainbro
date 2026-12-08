@@ -9,6 +9,7 @@ from brainbro_memory.client import BrainBroError
 @pytest.fixture
 def initialized(hermes):
     with patch.object(hermes.provider, "MemoryStore", autospec=True) as store:
+        store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("session")
         yield provider, store.return_value
@@ -58,10 +59,11 @@ def test_skip_unverified_mutation(initialized):
 
 def test_non_primary_cannot_write(hermes):
     with patch.object(hermes.provider, "MemoryStore", autospec=True) as store:
+        store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("child", agent_context="delegate")
         result = provider.handle_tool_call("brainbro_remember", {"text": "Uses uv"})
-    assert "error" in json.loads(result)
+    assert "primary" in json.loads(result)["error"]
     store.return_value.remember.assert_not_called()
 
 
@@ -88,6 +90,11 @@ def test_tools_and_lifecycle(hermes, initialized):
     for name in ("brainbro_search", "brainbro_remember", "unknown"):
         assert "error" in json.loads(provider.handle_tool_call(name, {}))
     assert "error" in json.loads(other.handle_tool_call("brainbro_search", {"query": "uv"}))
+    hermes.env["BRAINBRO_API_TOKEN"] = "rotated-token"
+    store.search.reset_mock()
+    assert provider.prefetch("packages") == ""
+    store.search.assert_not_called()
+    assert provider.is_available()
     provider.shutdown()
     assert provider.prefetch("Uses uv") == ""
     hermes.env.pop("BRAINBRO_API_TOKEN")

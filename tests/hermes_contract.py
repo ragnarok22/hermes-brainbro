@@ -163,6 +163,7 @@ def verify_profiles(home: Path, requests: list) -> None:
             search = lookup_rpc(RPC)
             assert not search({"profile": "beta", "query": "notes"}, session_id=None)["success"]
             assert not providers["beta"].is_available()
+            assert providers["beta"].prefetch("package managers") == ""
         assert len(requests) == before, "A refused profile made an MCP request"
         for profile, profile_home in (("alpha", alpha), ("beta", beta)):
             with serving(profile_home):
