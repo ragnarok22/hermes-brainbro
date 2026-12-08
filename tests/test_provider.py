@@ -40,6 +40,7 @@ class ProviderTests(unittest.TestCase):
         self.provider = self.module.BrainBroMemoryProvider()
         self.provider._store = MagicMock()
         self.provider._writable = True
+        self.provider._primary = True
 
     def test_recall_and_reset(self):
         self.provider._store.search.return_value = [{"title": "uv", "body": "Use uv"}]
@@ -73,7 +74,7 @@ class ProviderTests(unittest.TestCase):
 
     def test_schemas_available_before_initialize(self):
         other = self.module.BrainBroMemoryProvider()
-        self.assertEqual(len(other.get_tool_schemas()), 3)
+        self.assertEqual(len(other.get_tool_schemas()), 4)
 
     def test_instances_not_shared(self):
         other = self.module.BrainBroMemoryProvider()

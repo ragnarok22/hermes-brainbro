@@ -1,0 +1,61 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --python 3.14
+      - name: Verify tag and generate release metadata
+        run: |
+          sha=$(git rev-parse HEAD)
+          test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$sha"
+          git merge-base --is-ancestor "$sha" origin/main
+          uv run python .github/scripts/release_metadata.py --tag "$GITHUB_REF_NAME" --sha "$sha" --output "$RUNNER_TEMP/release"
+      - name: Publish verified release and update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          if gh release view "$TAG" --repo "$GITHUB_REPOSITORY" --json isDraft >/dev/null 2>&1; then
+            echo "Release already exists; refusing to replace it. Inspect any unfinished draft manually." >&2
+            exit 1
+          fi
+          latest=$(gh release list --repo "$GITHUB_REPOSITORY" --exclude-drafts --exclude-pre-releases --limit 100 --json tagName,isLatest --jq '.[] | select(.isLatest) | .tagName')
+          latest=${latest:-v0.0.0}
+          python - "$latest" "$TAG" <<'PY'
+          import re
+          import sys
+          def version(tag):
+              if not re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag):
+                  raise SystemExit(f"Unexpected stable tag: {tag}")
+              return tuple(map(int, tag[1:].split(".")))
+          if version(sys.argv[2]) <= version(sys.argv[1]):
+              raise SystemExit("Refusing to move the stable channel backwards.")
+          PY
+          gh release create "$TAG" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$TAG" --notes-file "$RUNNER_TEMP/release/release-notes.md" "$RUNNER_TEMP/release/latest.yml"
+          gh release edit "$TAG" --repo "$GITHUB_REPOSITORY" --draft=false --latest

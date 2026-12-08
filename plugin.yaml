@@ -1,12 +1,19 @@
 name: brainbro
-version: 0.1.0
-description: BrainBro memory provider for Hermes Agent
+label: Hermes BrainBro
+version: "0.1.0"
+requires_hermes: ">=0.23.6"
+description: Collection-scoped BrainBro memory provider for Hermes Agent
 kind: memory
-author: ragnarok22
+author: Reinier Hernandez
+license: MIT
+homepage: https://github.com/ragnarok22/hermes-brainbro
+update_url: https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml
+tags: [memory, brainbro]
 requires_env:
   - BRAINBRO_MCP_URL
   - BRAINBRO_API_TOKEN
   - BRAINBRO_COLLECTION_ID
 optional_env:
+  - BRAINBRO_MODE
   - BRAINBRO_TIMEOUT
   - BRAINBRO_RECALL_LIMIT

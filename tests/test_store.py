@@ -1,159 +1,114 @@
+import tempfile
 import unittest
 from types import SimpleNamespace
+from uuid import uuid4
 
 from brainbro_memory.client import BrainBroError
-from brainbro_memory.store import MemoryStore, memory_body, memory_title
+from brainbro_memory.store import MemoryStore, memory_title
 
-COLLECTION = "00000000-0000-0000-0000-000000000001"
-OTHER = "00000000-0000-0000-0000-000000000002"
-NOTE = "00000000-0000-0000-0000-000000000003"
-
-
-def note(text="Uses uv", collection=COLLECTION, status="organized"):
-    return {
-        "id": NOTE,
-        "kind": "note",
-        "status": status,
-        "title": memory_title("memory", text),
-        "body": memory_body(text),
-        "collections": [{"id": collection}],
-        "version": "v1",
-    }
+COLLECTION = str(uuid4())
+NOTE = str(uuid4())
 
 
 class FakeClient:
-    settings = SimpleNamespace(collection_id=COLLECTION, limit=5)
-
-    def __init__(self, items=None):
-        self.items = items or []
+    def __init__(self, mode="read-write"):
+        self.settings = SimpleNamespace(
+            url="https://brainbro.invalid/api/mcp", collection_id=COLLECTION, limit=5, mode=mode
+        )
         self.calls = []
+        self.failed = False
+        self.notes = []
+        self.receipts = {}
 
     def call(self, name, args):
         self.calls.append((name, args))
-        if name == "search_items":
-            return {"items": self.items}
-        if name == "get_items":
-            items = [item for item in self.items if item["id"] in args["ids"]]
-            found = {item["id"] for item in items}
-            return {"items": items, "missing": [id_ for id_ in args["ids"] if id_ not in found]}
-        if name == "get_item":
-            return self.items[0]
-        if name == "capture":
-            created = note(args["text"].removesuffix(memory_body("")))
-            created.update(title=args["title"], body=args["text"])
-            self.items.append(created)
-            return created
-        if name == "edit_note":
-            item = self.items[0]
-            item.update(title=args["title"], body=args["body"], version="v2")
-            return item
-        if name == "archive":
-            self.items[0]["status"] = "archived"
-            return {"items": [self.items[0]]}
+        if name == "memory_status":
+            return {"contract": 1, "collection_id": COLLECTION, "writable": True}
+        if name == "memory_search":
+            return {"items": self.notes}
+        if name == "memory_apply":
+            if self.failed:
+                raise BrainBroError("offline")
+            operation = args["operation_id"]
+            self.receipts.setdefault(operation, {"applied": True, "id": NOTE, "archived": True})
+            return self.receipts[operation]
         raise AssertionError(name)
 
 
 class StoreTests(unittest.TestCase):
-    def test_scope_and_archive(self):
-        client = FakeClient([note(collection=OTHER), note(status="archived")])
-        self.assertEqual(MemoryStore(client).search("uv"), [])
-        self.assertEqual([name for name, _ in client.calls], ["search_items"])
+    def setUp(self):
+        temp = tempfile.TemporaryDirectory()
+        self.addCleanup(temp.cleanup)
+        self.home = temp.name
+        self.client = FakeClient()
+        self.store = MemoryStore(self.client, self.home, primary=True)
+        self.client.notes = [
+            {"id": NOTE, "title": memory_title("memory", "Uses uv"), "body": "Uses uv"}
+        ]
 
-    def test_recheck_scope_on_full_read(self):
-        client = FakeClient([note()])
-        original = client.call
+    def test_status(self):
+        self.assertTrue(self.store.status()["ready"])
+        self.assertEqual(self.store.status()["pending"], 0)
 
-        def call(name, args):
-            if name == "get_items":
-                return {"items": [note(collection=OTHER)]}
-            return original(name, args)
+    def test_scope_and_bounded_query(self):
+        self.assertEqual(self.store.search("x" * 700)[0]["id"], NOTE)
+        name, args = self.client.calls[-1]
+        self.assertEqual(name, "memory_search")
+        self.assertEqual(args["collection_id"], COLLECTION)
+        self.assertEqual(len(args["query"]), 500)
 
-        client.call = call
-        self.assertEqual(MemoryStore(client).search("uv"), [])
+    def test_outage_remove_survives_restart(self):
+        self.client.failed = True
+        result = self.store.forget("memory", "Uses uv", explicit=True)
+        self.assertTrue(result["queued"])
+        self.assertEqual(self.store.search("uv"), [])
+        first = self.client.calls[0][1]["operation_id"]
+        restored = MemoryStore(self.client, self.home, primary=True)
+        self.assertEqual(restored.search("uv"), [])
+        self.client.failed = False
+        restored.replay()
+        self.assertEqual(self.client.calls[-1][1]["operation_id"], first)
+        self.assertEqual(restored.outbox.pending(), 0)
+        self.assertEqual(restored.search("uv"), [])
 
-    def test_recall_and_bounded_query(self):
-        client = FakeClient([note()])
-        items = MemoryStore(client).search("x" * 700)
-        self.assertEqual(items[0]["id"], NOTE)
-        self.assertEqual(len(client.calls[0][1]["query"]), 500)
+    def test_readd_clears_only_after_ack(self):
+        self.store.forget("memory", "Uses uv", explicit=True)
+        self.assertEqual(self.store.search("uv"), [])
+        self.client.failed = True
+        self.store.remember("memory", "Uses uv", explicit=True)
+        self.assertEqual(self.store.search("uv"), [])
+        self.client.failed = False
+        self.store.replay()
+        self.assertEqual(len(self.store.search("uv")), 1)
 
-    def test_remember_deduplicates(self):
-        client = FakeClient()
-        store = MemoryStore(client)
-        self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
-        self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
-        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
+    def test_later_remove_wins(self):
+        self.store.remember("memory", "Uses uv")
+        self.store.forget("memory", "Uses uv")
+        self.store.replay()
+        self.assertEqual(self.store.search("uv"), [])
+        self.store.replay()
+        self.assertEqual(self.store.outbox.pending(), 0)
 
-    def test_deleted_cached_note_can_be_saved_again(self):
-        client = FakeClient()
-        store = MemoryStore(client)
-        store.remember("memory", "Uses uv")
-        client.items.clear()
-        original = client.call
-
-        def call(name, args):
-            result = original(name, args)
-            if name == "capture":
-                result["id"] = "00000000-0000-0000-0000-000000000004"
-            return result
-
-        client.call = call
-        self.assertEqual(
-            store.remember("memory", "Uses uv"), "00000000-0000-0000-0000-000000000004"
-        )
-        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 2)
-
-    def test_cached_note_remote_error_does_not_capture(self):
-        client = FakeClient()
-        store = MemoryStore(client)
-        store.remember("memory", "Uses uv")
-        original = client.call
-
-        def call(name, args):
-            if name == "get_items":
-                raise BrainBroError("BrainBro rejected get_items.")
-            return original(name, args)
-
-        client.call = call
+    def test_readonly(self):
+        client = FakeClient("recall-only")
+        store = MemoryStore(client, self.home, primary=True)
+        client.notes = self.client.notes
+        self.assertFalse(store.remember("memory", "Uses uv")["synced"])
         with self.assertRaises(BrainBroError):
-            store.remember("memory", "Uses uv")
-        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
-        client.call = original
-        self.assertEqual(store.remember("memory", "Uses uv"), NOTE)
-        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
-
-    def test_malformed_cached_note_response_does_not_capture(self):
-        client = FakeClient()
-        store = MemoryStore(client)
-        store.remember("memory", "Uses uv")
-        original = client.call
-
-        def call(name, args):
-            if name == "get_items":
-                return {"items": [], "missing": []}
-            return original(name, args)
-
-        client.call = call
-        with self.assertRaises(BrainBroError):
-            store.remember("memory", "Uses uv")
-        self.assertEqual(sum(name == "capture" for name, _ in client.calls), 1)
-
-    def test_replace_uses_version(self):
-        client = FakeClient([note()])
-        MemoryStore(client).replace("memory", "Uses uv", "Uses Ruff")
-        edit = next(args for name, args in client.calls if name == "edit_note")
-        self.assertEqual(edit["version"], "v1")
-        self.assertEqual(edit["body"], memory_body("Uses Ruff"))
-
-    def test_forget_archives(self):
-        client = FakeClient([note()])
-        store = MemoryStore(client)
-        self.assertTrue(store.forget("memory", "Uses uv"))
+            store.remember("memory", "Uses uv", explicit=True)
+        store.replace("memory", "Uses uv", "Uses Ruff")
+        store.replay()
         self.assertEqual(store.search("uv"), [])
+        self.assertFalse(any(name == "memory_apply" for name, _ in client.calls))
 
-    def test_never_edits_published_note(self):
-        item = note()
-        item["published_at"] = "2026-01-01"
-        client = FakeClient([item])
-        self.assertFalse(MemoryStore(client).forget("memory", "Uses uv"))
-        self.assertNotIn("archive", [name for name, _ in client.calls])
+    def test_malformed_response_fails_closed(self):
+        self.client.notes = [{"id": "bad", "title": "bad", "body": "bad"}]
+        with self.assertRaises(BrainBroError):
+            self.store.search("bad")
+
+    def test_nonprimary_does_not_replay(self):
+        self.store.remember("memory", "Uses uv")
+        child = MemoryStore(self.client, self.home, primary=False)
+        child.replay()
+        self.assertEqual(child.outbox.pending(), 1)
+        self.assertEqual(self.client.calls, [])

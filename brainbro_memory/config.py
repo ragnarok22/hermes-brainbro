@@ -12,6 +12,7 @@ class Settings:
     collection_id: str
     timeout: float = 3.0
     limit: int = 5
+    mode: str = "recall-only"
 
     @classmethod
     def from_reader(cls, read):
@@ -40,11 +41,20 @@ class Settings:
         limit = int(read("BRAINBRO_RECALL_LIMIT") or "5")
         if not 0.25 <= timeout <= 15 or not 1 <= limit <= 10:
             raise ValueError("Timeout must be 0.25–15 seconds; recall limit must be 1–10.")
-        return cls(url, token, str(UUID(collection)), timeout, limit)
+        mode = (read("BRAINBRO_MODE") or "recall-only").strip()
+        if mode not in {"recall-only", "read-write"}:
+            raise ValueError("Invalid BrainBro mode.")
+        return cls(url, token, str(UUID(collection)), timeout, limit, mode)
 
 
 def schema():
     return [
+        {
+            "key": "mode",
+            "description": "Memory access mode (recall-only or read-write)",
+            "env_var": "BRAINBRO_MODE",
+            "default": "recall-only",
+        },
         {
             "key": "mcp_url",
             "description": "BrainBro MCP endpoint (https://your-server/api/mcp)",

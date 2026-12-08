@@ -8,15 +8,20 @@ import json
 import logging
 
 from agent.memory_provider import MemoryProvider, RecallStatus, is_trivial_prompt
-from hermes_cli.config import get_env_value
 
 from .client import BrainBroClient, BrainBroError
-from .config import Settings, schema
+from .config import schema
+from .profile import profile_settings
 from .store import MemoryStore
 
 logger = logging.getLogger(__name__)
 
 TOOLS = [
+    {
+        "name": "brainbro_status",
+        "description": "Check the scoped connection and pending synchronization without changing memory.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
     {
         "name": "brainbro_search",
         "description": "Search relevant notes in the configured BrainBro memory collection.",
@@ -61,6 +66,7 @@ class BrainBroMemoryProvider(MemoryProvider):
     def __init__(self):
         self._store = None
         self._writable = False
+        self._primary = False
         self._last_count = 0
 
     @property
@@ -69,7 +75,7 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def is_available(self):
         try:
-            Settings.from_reader(get_env_value)
+            profile_settings()
         except (ValueError, TypeError):
             return False
         return True
@@ -79,9 +85,10 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def initialize(self, session_id, **kwargs):
         # Configuration is read once under the active profile's secret scope.
-        settings = Settings.from_reader(get_env_value)
-        self._store = MemoryStore(BrainBroClient(settings))
-        self._writable = kwargs.get("agent_context", "primary") == "primary"
+        home, settings = profile_settings(kwargs.get("hermes_home"))
+        self._primary = kwargs.get("agent_context") == "primary"
+        self._store = MemoryStore(BrainBroClient(settings), home, primary=self._primary)
+        self._writable = self._primary and settings.mode == "read-write"
 
     def get_config_schema(self):
         return schema()
@@ -124,6 +131,8 @@ class BrainBroMemoryProvider(MemoryProvider):
         if not self._store:
             return json.dumps({"error": "BrainBro is not initialized."})
         try:
+            if tool_name == "brainbro_status":
+                return json.dumps(self._store.status())
             if tool_name == "brainbro_search":
                 query = args.get("query")
                 if not isinstance(query, str) or not query.strip():
@@ -132,15 +141,15 @@ class BrainBroMemoryProvider(MemoryProvider):
             if tool_name not in {"brainbro_remember", "brainbro_forget"}:
                 return json.dumps({"error": "Unknown BrainBro tool."})
             if not self._writable:
-                return json.dumps({"error": "BrainBro writes require a primary agent."})
+                return json.dumps({"error": "BrainBro writes require read-write mode and a primary agent."})
             text = args.get("text")
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
                 return json.dumps({"error": "Memory must contain 1–4000 characters."})
             if tool_name == "brainbro_remember":
-                item_id = self._store.remember("memory", text)
-                return json.dumps({"success": True, "id": item_id})
-            archived = self._store.forget("memory", text)
-            return json.dumps({"success": archived, "archived": archived, "deleted": False})
+                result = self._store.remember("memory", text, explicit=True)
+                return json.dumps(result)
+            result = self._store.forget("memory", text, explicit=True)
+            return json.dumps({**result, "deleted": False})
         except BrainBroError:
             logger.warning("BrainBro tool failed.")
             return json.dumps(
@@ -148,7 +157,7 @@ class BrainBroMemoryProvider(MemoryProvider):
             )
 
     def on_memory_write(self, action, target, content, metadata=None):
-        if not self._store or not self._writable or target not in {"memory", "user"}:
+        if not self._store or not self._primary or target not in {"memory", "user"}:
             return
         try:
             if action == "add":
@@ -163,7 +172,12 @@ class BrainBroMemoryProvider(MemoryProvider):
                 else:
                     self._store.forget(target, previous)
         except BrainBroError:
-            logger.warning("BrainBro memory mirror failed; the native memory remains authoritative.")
+            logger.warning("BrainBro local queue unavailable; the native memory remains authoritative.")
+
+    def sync_turn(self, user_content, assistant_content, **kwargs):
+        # Do not export conversations. Only replay a previously persisted operation.
+        if self._store and self._writable:
+            self._store.replay()
 
     def shutdown(self):
         self._store = None

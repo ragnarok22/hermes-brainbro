@@ -14,6 +14,7 @@ class ConfigTests(unittest.TestCase):
     def test_settings(self):
         settings = Settings.from_reader(self.values.get)
         self.assertEqual(settings.limit, 5)
+        self.assertEqual(settings.mode, "recall-only")
         self.assertNotIn(self.values["BRAINBRO_API_TOKEN"], repr(settings))
 
     def test_missing_collection(self):
@@ -29,3 +30,8 @@ class ConfigTests(unittest.TestCase):
     def test_loopback_allowed(self):
         self.values["BRAINBRO_MCP_URL"] = "http://127.0.0.1:8000/api/mcp"
         self.assertTrue(Settings.from_reader(self.values.get).url.startswith("http://"))
+
+    def test_invalid_mode(self):
+        self.values["BRAINBRO_MODE"] = "write"
+        with self.assertRaises(ValueError):
+            Settings.from_reader(self.values.get)

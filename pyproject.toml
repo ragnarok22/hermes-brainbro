@@ -5,6 +5,8 @@ description = "BrainBro memory provider for Hermes Agent"
 readme = "README.md"
 requires-python = ">=3.11"
 dependencies = []
+license = "MIT"
+authors = [{ name = "Reinier Hernandez" }]
 
 [project.urls]
 Repository = "https://github.com/ragnarok22/hermes-brainbro"
@@ -20,7 +22,13 @@ build-backend = "hatchling.build"
 packages = ["brainbro_memory"]
 
 [dependency-groups]
-dev = ["ruff>=0.11,<1"]
+dev = [
+    "pytest>=8.3,<10",
+    "pytest-cov>=6,<8",
+    "pyyaml>=6,<7",
+    "ruff>=0.11,<1",
+    "ty>=1.2.0,<2",
+]
 
 [tool.ruff]
 target-version = "py311"
@@ -28,3 +36,15 @@ line-length = 100
 
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
+
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+pythonpath = ["."]
+
+[tool.coverage.run]
+branch = true
+source = ["brainbro_memory"]
+
+[tool.coverage.report]
+show_missing = true
