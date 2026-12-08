@@ -84,7 +84,10 @@ import {
   Button,
   gatewayActivationEpoch
 } from "@hermes/plugin-sdk";
-import { useLayoutEffect, useRef, useState } from "react";
+import { useRef, useState } from "react";
+
+// src/react-hooks.ts
+import { useLayoutEffect } from "react";
 
 // src/rpc.ts
 import { host } from "@hermes/plugin-sdk";
@@ -165,7 +168,7 @@ function CollectionBrowser({
       if (current())
         setError("Collection browsing is unavailable on this agent.");
     } finally {
-      if (current()) setPending(false);
+      setPending(false);
     }
   }
   async function open() {
@@ -273,7 +276,7 @@ import {
   ConfirmDialog,
   gatewayActivationEpoch as gatewayActivationEpoch2
 } from "@hermes/plugin-sdk";
-import { useId, useLayoutEffect as useLayoutEffect2, useRef as useRef2, useState as useState2 } from "react";
+import { useId, useRef as useRef2, useState as useState2 } from "react";
 import { jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
 var errors = {
   profile_scope: "Could not verify this agent. Reload the agent list and try again.",
@@ -310,7 +313,7 @@ function Diagnostics({
   const [queueOffset, setQueueOffset] = useState2(0);
   const [feedback, setFeedback] = useState2();
   const canRetry = connection?.connected && connection.server_writable && sync?.writes_enabled && sync.pending !== null && sync.pending > 0;
-  useLayoutEffect2(() => {
+  useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
@@ -1115,12 +1118,10 @@ var index_default = {
         id: "page",
         area: ROUTES_AREA,
         data: { path },
-        render: () => /* @__PURE__ */ jsx4(
-          App,
-          {
-            openNote: ctx.os ? (url) => ctx.os.openExternal(url) : void 0
-          }
-        )
+        render: () => {
+          const { os } = ctx;
+          return /* @__PURE__ */ jsx4(App, { openNote: os ? (url) => os.openExternal(url) : void 0 });
+        }
       },
       {
         id: "nav",

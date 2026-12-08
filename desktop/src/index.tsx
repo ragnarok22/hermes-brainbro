@@ -23,11 +23,12 @@ export default {
         id: 'page',
         area: ROUTES_AREA,
         data: { path },
-        render: () => (
-          <App
-            openNote={ctx.os ? (url) => ctx.os!.openExternal(url) : undefined}
-          />
-        ),
+        render: () => {
+          const { os } = ctx
+          return (
+            <App openNote={os ? (url) => os.openExternal(url) : undefined} />
+          )
+        },
       },
       {
         id: 'nav',

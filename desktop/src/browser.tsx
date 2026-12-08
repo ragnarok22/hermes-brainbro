@@ -3,7 +3,8 @@ import {
   gatewayActivationEpoch,
   type ProfileRoute,
 } from '@hermes/plugin-sdk'
-import { useLayoutEffect, useRef, useState } from 'react'
+import { useRef, useState } from 'react'
+import { useLayoutEffect } from './react-hooks'
 import { requestAgent } from './rpc'
 
 type Note = { id: string; title: string; body: string; url: string }
@@ -97,7 +98,7 @@ export function CollectionBrowser({
       if (current())
         setError('Collection browsing is unavailable on this agent.')
     } finally {
-      if (current()) setPending(false)
+      setPending(false)
     }
   }
 

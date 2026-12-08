@@ -278,6 +278,26 @@ test('browses pages and opens a scoped full note only on explicit request', asyn
   ])
 })
 
+test('clears collection loading when a request fails after a gateway change', async () => {
+  host.requestProfile.mockImplementationOnce(async () => {
+    gatewayActivationEpoch.mockReturnValue(1)
+    throw new Error('Gateway disconnected')
+  })
+  render(<App />)
+  await choose('This device')
+
+  const browse = screen.getByRole<HTMLButtonElement>('button', {
+    name: 'Browse collection',
+  })
+  fireEvent.click(browse)
+  expect(browse.disabled).toBe(true)
+  await waitFor(() => expect(browse.disabled).toBe(false))
+  expect(screen.queryByText('Loading collection…')).toBeNull()
+  expect(
+    screen.queryByText('Collection browsing is unavailable on this agent.'),
+  ).toBeNull()
+})
+
 test('shows blocked recall and only queue metadata', async () => {
   host.requestProfile
     .mockResolvedValueOnce({

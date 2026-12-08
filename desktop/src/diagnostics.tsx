@@ -4,7 +4,8 @@ import {
   gatewayActivationEpoch,
   type ProfileRoute,
 } from '@hermes/plugin-sdk'
-import { useId, useLayoutEffect, useRef, useState } from 'react'
+import { useId, useRef, useState } from 'react'
+import { useLayoutEffect } from './react-hooks'
 import { AgentRouteChanged, requestAgent } from './rpc'
 
 type SyncStatus = {
