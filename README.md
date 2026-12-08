@@ -66,8 +66,8 @@ memory:
 ```
 
 Start a new session or restart the gateway after setup or credential changes.
-Each profile needs its own literal settings; shell exports, symlinked `.env`
-files, template references and shared overrides are rejected.
+Each profile needs its own literal settings. Shell exports are ignored, and
+symlinked `.env` files, template references and shared overrides are rejected.
 
 ## Hermes Desktop
 

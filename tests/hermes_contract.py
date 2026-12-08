@@ -136,6 +136,11 @@ def verify_profiles(home: Path, requests: list) -> None:
 
                 provider = load_provider("brainbro")
                 assert provider and provider.name == "brainbro" and provider.is_available()
+                assert {tool["name"] for tool in provider.get_tool_schemas()} == {
+                    "brainbro_search",
+                    "brainbro_remember",
+                    "brainbro_forget",
+                }
                 provider.initialize(f"session-{profile}", agent_context="primary")
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
                 assert provider.recall_status().count == 1

@@ -20,7 +20,6 @@ def test_profile_identity_and_routed_scope(hermes):
 
 def test_reject_shared_settings(hermes):
     assert hermes.profile.profile_settings(hermes.home).token == "fake-token"
-    hermes.secrets.build_profile_secret_scope.return_value = None
     hermes.secrets.build_profile_secret_scope.side_effect = [
         {**hermes.env, "BRAINBRO_API_TOKEN": "managed-token"},
     ]
