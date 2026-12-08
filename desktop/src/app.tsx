@@ -9,13 +9,12 @@ import {
   ScrollArea,
   useGatewayActivationEpoch,
 } from '@hermes/plugin-sdk'
-import {
+import React, {
   type FormEvent,
   type Dispatch,
   type SetStateAction,
   useEffect,
   useId,
-  useLayoutEffect,
   useRef,
   useState,
 } from 'react'
@@ -48,26 +47,14 @@ export function App({ view = 'notes' }: { view?: View }) {
   )
 }
 
-function Notebook({
-  epoch,
-  reload,
-  view,
-  selected,
-  setSelected,
-}: {
-  epoch: number
-  reload: () => void
-  view: View
-  selected: string
-  setSelected: Dispatch<SetStateAction<string>>
-}) {
+function useAgentRoutes(
+  epoch: number,
+  setSelected: Dispatch<SetStateAction<string>>,
+) {
   const [routes, setRoutes] = useState<ProfileRoute[] | null>(null)
   const [rosterFailed, setRosterFailed] = useState(false)
   const [metadata, setMetadata] = useState<AgentRoster>()
   const groups = routes ? agentGroups(routes, metadata) : []
-  const agent = groups
-    .flatMap((group) => group.agents)
-    .find((item) => item.key === selected)
   const loading = !routes && !rosterFailed
   const guidance = loading
     ? 'Loading Hermes agents…'
@@ -105,6 +92,30 @@ function Notebook({
       mounted = false
     }
   }, [epoch, setSelected])
+
+  return { groups, loading, rosterFailed, guidance }
+}
+
+function Notebook({
+  epoch,
+  reload,
+  view,
+  selected,
+  setSelected,
+}: {
+  epoch: number
+  reload: () => void
+  view: View
+  selected: string
+  setSelected: Dispatch<SetStateAction<string>>
+}) {
+  const { groups, loading, rosterFailed, guidance } = useAgentRoutes(
+    epoch,
+    setSelected,
+  )
+  const agent = groups
+    .flatMap((group) => group.agents)
+    .find((item) => item.key === selected)
 
   return (
     <div className="bb-notebook">
@@ -206,7 +217,7 @@ function Search({
   const active = useRef(false)
   const pending = state.type === 'pending'
 
-  useLayoutEffect(() => {
+  React.useLayoutEffect(() => {
     active.current = true
     return () => {
       active.current = false

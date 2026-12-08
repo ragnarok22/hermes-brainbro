@@ -607,18 +607,11 @@ function App({ view = "notes" }) {
     ) })
   ] });
 }
-function Notebook({
-  epoch,
-  reload,
-  view,
-  selected,
-  setSelected
-}) {
+function useAgentRoutes(epoch, setSelected) {
   const [routes, setRoutes] = useState2(null);
   const [rosterFailed, setRosterFailed] = useState2(false);
   const [metadata, setMetadata] = useState2();
   const groups = routes ? agentGroups(routes, metadata) : [];
-  const agent = groups.flatMap((group) => group.agents).find((item) => item.key === selected);
   const loading = !routes && !rosterFailed;
   const guidance = loading ? "Loading Hermes agents\u2026" : rosterFailed ? "Reload agents to try again." : groups.length ? "Choose a Hermes agent to start searching." : "Connect a Hermes agent, then reload the list.";
   useEffect(() => {
@@ -647,6 +640,20 @@ function Notebook({
       mounted = false;
     };
   }, [epoch, setSelected]);
+  return { groups, loading, rosterFailed, guidance };
+}
+function Notebook({
+  epoch,
+  reload,
+  view,
+  selected,
+  setSelected
+}) {
+  const { groups, loading, rosterFailed, guidance } = useAgentRoutes(
+    epoch,
+    setSelected
+  );
+  const agent = groups.flatMap((group) => group.agents).find((item) => item.key === selected);
   return /* @__PURE__ */ jsxs2("div", { className: "bb-notebook", children: [
     /* @__PURE__ */ jsxs2("header", { className: "bb-notebook-bar", children: [
       /* @__PURE__ */ jsxs2("div", { className: "bb-notebook-brand", children: [

@@ -36,7 +36,13 @@ export function ConfirmDialog({
 }) {
   return (
     <div role="dialog" aria-label={title}>
-      <button type="button" onClick={() => void onConfirm().then(onClose)}>
+      <button
+        type="button"
+        onClick={async () => {
+          await onConfirm()
+          onClose()
+        }}
+      >
         {confirmLabel}
       </button>
     </div>
