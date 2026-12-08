@@ -92,7 +92,9 @@ class BrainBroMemoryProvider(MemoryProvider):
         self._session = None
         settings = profile_settings(home)
         self._session = _Session(
-            home, MemoryStore(BrainBroClient(settings)), kwargs.get("agent_context", "primary") == "primary"
+            home,
+            MemoryStore(BrainBroClient(settings)),
+            kwargs.get("agent_context", "primary") == "primary",
         )
 
     def _active_session(self) -> _Session | None:

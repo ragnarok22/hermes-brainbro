@@ -17,6 +17,7 @@ import {
 } from "@hermes/plugin-sdk";
 import {
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState
@@ -32,6 +33,7 @@ function routeKey(route) {
 }
 function App({ ctx }) {
   const [epoch, setEpoch] = useState(gatewayActivationEpoch);
+  const [attempt, setAttempt] = useState(0);
   useEffect(() => {
     return ctx.setInterval(() => setEpoch(gatewayActivationEpoch()), 250);
   }, [ctx]);
@@ -44,12 +46,18 @@ function App({ ctx }) {
       /* @__PURE__ */ jsx("h1", { className: "text-3xl font-semibold tracking-tight", children: "Memory search" }),
       /* @__PURE__ */ jsx("p", { className: "mt-2 text-sm text-muted-foreground", children: "Find saved notes in the BrainBro collection connected to a Hermes agent." })
     ] }),
-    /* @__PURE__ */ jsx(AgentSearch, { epoch }, epoch)
+    /* @__PURE__ */ jsx(
+      AgentSearch,
+      {
+        epoch,
+        reload: () => setAttempt((value) => value + 1)
+      },
+      `${epoch}:${attempt}`
+    )
   ] }) });
 }
-function AgentSearch({ epoch }) {
+function AgentSearch({ epoch, reload }) {
   const [roster, setRoster] = useState(null);
-  const [attempt, setAttempt] = useState(0);
   const [selected, setSelected] = useState("");
   const routes = roster && "routes" in roster ? roster.routes : [];
   const route = routes.find((item) => routeKey(item) === selected);
@@ -76,12 +84,7 @@ function AgentSearch({ epoch }) {
     return () => {
       current = false;
     };
-  }, [epoch, attempt]);
-  function reload() {
-    setSelected("");
-    setRoster(null);
-    setAttempt((value) => value + 1);
-  }
+  }, [epoch]);
   return /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("div", { className: "flex flex-wrap items-end gap-2", children: [
       /* @__PURE__ */ jsxs("label", { className: "flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium", children: [
@@ -123,6 +126,7 @@ function AgentSearch({ epoch }) {
   ] });
 }
 function Search({ route, epoch }) {
+  const queryId = useId();
   const [query, setQuery] = useState("");
   const [pending, setPending] = useState(false);
   const [result, setResult] = useState(null);
@@ -169,25 +173,33 @@ function Search({ route, epoch }) {
         });
       }
     } finally {
-      if (current()) setPending(false);
+      setPending(false);
     }
   }
   return /* @__PURE__ */ jsxs(Fragment, { children: [
     /* @__PURE__ */ jsxs("form", { className: "flex flex-wrap items-end gap-2", onSubmit: search, children: [
-      /* @__PURE__ */ jsxs("label", { className: "flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium", children: [
-        "Search notes",
-        /* @__PURE__ */ jsx(
-          Input,
-          {
-            type: "search",
-            maxLength: 500,
-            required: true,
-            placeholder: "A topic or a detail you remember",
-            value: query,
-            onChange: (event) => setQuery(event.target.value)
-          }
-        )
-      ] }),
+      /* @__PURE__ */ jsxs(
+        "label",
+        {
+          htmlFor: queryId,
+          className: "flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium",
+          children: [
+            "Search notes",
+            /* @__PURE__ */ jsx(
+              Input,
+              {
+                id: queryId,
+                type: "search",
+                maxLength: 500,
+                required: true,
+                placeholder: "A topic or a detail you remember",
+                value: query,
+                onChange: (event) => setQuery(event.target.value)
+              }
+            )
+          ]
+        }
+      ),
       /* @__PURE__ */ jsx(
         Button,
         {

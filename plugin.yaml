@@ -6,6 +6,8 @@ description: BrainBro memory provider for Hermes Agent
 # Memory discovery finds register_memory_provider separately; the general
 # plugin manager needs this entry point to serve Desktop before a chat starts.
 kind: standalone
+# The pyproject builds an optional wheel. The Git plugin needs no PM installation.
+python_runtime: external
 author: Reinier Hernandez
 license: MIT
 homepage: https://github.com/ragnarok22/hermes-brainbro
@@ -22,19 +24,3 @@ requires_env:
 optional_env:
   - BRAINBRO_TIMEOUT
   - BRAINBRO_RECALL_LIMIT
-config_schema:
-  mcp_url:
-    type: str
-    env: BRAINBRO_MCP_URL
-    label: BrainBro MCP endpoint
-    required: true
-  api_token:
-    type: secret
-    env: BRAINBRO_API_TOKEN
-    label: BrainBro personal access token
-    required: true
-  collection_id:
-    type: str
-    env: BRAINBRO_COLLECTION_ID
-    label: BrainBro collection UUID
-    required: true

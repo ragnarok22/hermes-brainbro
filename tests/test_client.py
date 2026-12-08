@@ -1,6 +1,7 @@
 import io
 import json
 import unittest
+from http.client import HTTPMessage
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -77,7 +78,7 @@ SETTINGS = Settings(
 @pytest.mark.parametrize(
     ("response", "message"),
     [
-        (HTTPError(SETTINGS.url, 401, "private", {}, None), "HTTP error"),
+        (HTTPError(SETTINGS.url, 401, "private", HTTPMessage(), None), "HTTP error"),
         (URLError("private"), "connection failed"),
         (io.BytesIO(b"private"), "Invalid BrainBro JSON"),
         (Response({"jsonrpc": "2.0", "id": "wrong", "result": {}}), "JSON-RPC request failed"),

@@ -33,4 +33,7 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
     try:
         return {"success": True, "items": MemoryStore(BrainBroClient(settings)).search(query)}
     except BrainBroError:
-        return {"success": False, "error": "BrainBro search failed. Check the connection and token."}
+        return {
+            "success": False,
+            "error": "BrainBro search failed. Check the connection and token.",
+        }

@@ -30,7 +30,10 @@ def main() -> None:
     floor = re.fullmatch(rf">=({STABLE_VERSION})", manifest.get("requires_hermes", ""))
     if not floor:
         raise SystemExit("Expected plugin.yaml requires_hermes to be a minimum stable version.")
-    if manifest.get("update_url") != f"https://github.com/{REPO}/releases/latest/download/latest.yml":
+    if (
+        manifest.get("update_url")
+        != f"https://github.com/{REPO}/releases/latest/download/latest.yml"
+    ):
         raise SystemExit("Unexpected stable update feed URL.")
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         raise SystemExit("Expected a full lowercase Git commit SHA.")

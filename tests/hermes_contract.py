@@ -13,7 +13,6 @@ from tempfile import TemporaryDirectory
 from threading import Thread
 from unittest.mock import patch
 
-REPO = "ragnarok22/hermes-brainbro"
 RPC = "plugin.brainbro.desktop.search"
 COLLECTIONS = {
     "alpha": "00000000-0000-0000-0000-000000000001",
@@ -30,7 +29,9 @@ def serving(home: Path):
     constants = import_module("hermes_constants")
     secrets = import_module("agent.secret_scope")
     override = constants.set_hermes_home_override(str(home))
-    scope = secrets.set_secret_scope(secrets.build_profile_secret_scope(home), profile_home=str(home))
+    scope = secrets.set_secret_scope(
+        secrets.build_profile_secret_scope(home), profile_home=str(home)
+    )
     try:
         yield
     finally:
@@ -94,10 +95,11 @@ def install_from_git(source: Path, home: Path, revision: str) -> None:
     desktop_install = import_module("hermes_cli.desktop_plugin_install").install_desktop_plugin
     agent_install = import_module("hermes_cli.plugins_cmd").dashboard_install_plugin
 
-    inspected = inspect(REPO)
+    identifier = source.as_uri()
+    inspected = inspect(identifier)
     assert inspected["ok"] and inspected["agent"] and inspected["desktop"], inspected
     assert inspected["sha"] == revision and inspected["agent_name"] == "brainbro", inspected
-    desktop = desktop_install(REPO, ref=revision)
+    desktop = desktop_install(identifier, ref=revision)
     assert desktop["ok"] and desktop["sha"] == revision, desktop
     assert (Path(desktop["path"]) / "plugin.js").read_bytes() == (
         source / "desktop/plugin.js"
@@ -107,7 +109,7 @@ def install_from_git(source: Path, home: Path, revision: str) -> None:
         profile_home = home / "profiles" / profile
         with serving(profile_home):
             installed = agent_install(
-                REPO, force=False, enable=True, ref=revision, inspected_sha=revision
+                identifier, force=False, enable=True, ref=revision, inspected_sha=revision
             )
             assert installed["ok"] and installed["enabled"], installed
             assert git(profile_home / "plugins/brainbro", "rev-parse", "HEAD") == revision
@@ -128,7 +130,9 @@ def verify_profiles(home: Path, requests: list) -> None:
                 search = lookup_rpc(RPC)
                 assert callable(search), f"Desktop RPC was not registered for {profile}"
                 result = search({"profile": profile, "query": "notes"}, session_id=None)
-                assert result["success"] and result["items"][0]["body"] == f"{profile} excerpt", result
+                assert result["success"] and result["items"][0]["body"] == f"{profile} excerpt", (
+                    result
+                )
 
                 provider = load_provider("brainbro")
                 assert provider and provider.name == "brainbro" and provider.is_available()
@@ -150,7 +154,8 @@ def verify_profiles(home: Path, requests: list) -> None:
         beta_env = beta / ".env"
         beta_env.write_text(
             "\n".join(
-                line for line in beta_env.read_text().splitlines()
+                line
+                for line in beta_env.read_text().splitlines()
                 if not line.startswith("BRAINBRO_API_TOKEN=")
             )
         )
@@ -174,8 +179,16 @@ def main():
         shutil.copytree(source, repo)
         git(repo, "init", "-q")
         git(repo, "add", ".")
-        git(repo, "-c", "user.name=Contract", "-c", "user.email=ci@example.invalid",
-            "commit", "-qm", "BrainBro contract")
+        git(
+            repo,
+            "-c",
+            "user.name=Contract",
+            "-c",
+            "user.email=ci@example.invalid",
+            "commit",
+            "-qm",
+            "BrainBro contract",
+        )
         revision = git(repo, "rev-parse", "HEAD")
         home = root / ".hermes"
         home.mkdir()
@@ -194,9 +207,6 @@ def main():
             os.environ,
             {
                 "HERMES_HOME": str(home),
-                "GIT_CONFIG_COUNT": "1",
-                "GIT_CONFIG_KEY_0": f"url.{repo.as_uri()}.insteadOf",
-                "GIT_CONFIG_VALUE_0": f"https://github.com/{REPO}.git",
                 "BRAINBRO_MCP_URL": f"{endpoint}/alpha",
                 "BRAINBRO_API_TOKEN": "fake-alpha",
                 "BRAINBRO_COLLECTION_ID": COLLECTIONS["alpha"],

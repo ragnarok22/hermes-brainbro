@@ -11,6 +11,7 @@ import {
 import {
   type FormEvent,
   useEffect,
+  useId,
   useLayoutEffect,
   useRef,
   useState,
@@ -33,6 +34,7 @@ function routeKey(route: ProfileRoute) {
 
 export function App({ ctx }: { ctx: PluginContext }) {
   const [epoch, setEpoch] = useState(gatewayActivationEpoch)
+  const [attempt, setAttempt] = useState(0)
 
   useEffect(() => {
     // The SDK counter is local state. No BrainBro polling or automatic searches.
@@ -55,15 +57,18 @@ export function App({ ctx }: { ctx: PluginContext }) {
             agent.
           </p>
         </header>
-        <AgentSearch key={epoch} epoch={epoch} />
+        <AgentSearch
+          key={`${epoch}:${attempt}`}
+          epoch={epoch}
+          reload={() => setAttempt((value) => value + 1)}
+        />
       </main>
     </ScrollArea>
   )
 }
 
-function AgentSearch({ epoch }: { epoch: number }) {
+function AgentSearch({ epoch, reload }: { epoch: number; reload: () => void }) {
   const [roster, setRoster] = useState<Roster | null>(null)
-  const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState('')
   const routes = roster && 'routes' in roster ? roster.routes : []
   const route = routes.find((item) => routeKey(item) === selected)
@@ -92,13 +97,7 @@ function AgentSearch({ epoch }: { epoch: number }) {
     return () => {
       current = false
     }
-  }, [epoch, attempt])
-
-  function reload() {
-    setSelected('')
-    setRoster(null)
-    setAttempt((value) => value + 1)
-  }
+  }, [epoch])
 
   return (
     <>
@@ -140,6 +139,7 @@ function AgentSearch({ epoch }: { epoch: number }) {
 }
 
 function Search({ route, epoch }: { route: ProfileRoute; epoch: number }) {
+  const queryId = useId()
   const [query, setQuery] = useState('')
   const [pending, setPending] = useState(false)
   const [result, setResult] = useState<SearchResult | null>(null)
@@ -190,16 +190,20 @@ function Search({ route, epoch }: { route: ProfileRoute; epoch: number }) {
         })
       }
     } finally {
-      if (current()) setPending(false)
+      setPending(false)
     }
   }
 
   return (
     <>
       <form className="flex flex-wrap items-end gap-2" onSubmit={search}>
-        <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
+        <label
+          htmlFor={queryId}
+          className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium"
+        >
           Search notes
           <Input
+            id={queryId}
             type="search"
             maxLength={500}
             required

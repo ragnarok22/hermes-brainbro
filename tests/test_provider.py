@@ -78,7 +78,11 @@ def test_tools_and_lifecycle(hermes, initialized):
     for name, args, expected in (
         ("brainbro_search", {"query": "uv"}, {"items": []}),
         ("brainbro_remember", {"text": "Uses uv"}, {"success": True, "id": "saved-id"}),
-        ("brainbro_forget", {"text": "Uses uv"}, {"success": True, "archived": True, "deleted": False}),
+        (
+            "brainbro_forget",
+            {"text": "Uses uv"},
+            {"success": True, "archived": True, "deleted": False},
+        ),
     ):
         assert json.loads(provider.handle_tool_call(name, args)) == expected
     for name in ("brainbro_search", "brainbro_remember", "unknown"):
@@ -109,7 +113,11 @@ def test_initialized_provider_refuses_a_different_caller(hermes, initialized):
 def test_desktop_scope_and_errors(hermes):
     with patch.object(hermes.desktop, "MemoryStore") as store:
         search = hermes.desktop.search_rpc
-        for invalid in ({}, {"query": "   ", "profile": "alpha"}, {"query": "uv", "profile": "beta"}):
+        for invalid in (
+            {},
+            {"query": "   ", "profile": "alpha"},
+            {"query": "uv", "profile": "beta"},
+        ):
             assert not search(invalid)["success"]
         store.assert_not_called()
 
