@@ -1,4 +1,8 @@
-import { Button, gatewayActivationEpoch, type ProfileRoute } from '@hermes/plugin-sdk'
+import {
+  Button,
+  gatewayActivationEpoch,
+  type ProfileRoute,
+} from '@hermes/plugin-sdk'
 import { useLayoutEffect, useRef, useState } from 'react'
 import { requestAgent } from './rpc'
 
@@ -18,7 +22,10 @@ function safeNoteUrl(note: Detail) {
     const url = new URL(note.url)
     if (
       (url.protocol === 'https:' || url.protocol === 'http:') &&
-      !url.username && !url.password && !url.search && !url.hash &&
+      !url.username &&
+      !url.password &&
+      !url.search &&
+      !url.hash &&
       /^[0-9a-f-]{36}$/i.test(note.id) &&
       url.pathname === `/notes/${note.id}`
     ) {
@@ -54,7 +61,10 @@ export function CollectionBrowser({
   }, [])
   const current = () => active.current && epoch === gatewayActivationEpoch()
 
-  async function run(method: 'list' | 'detail' | 'stats', params: Record<string, unknown>) {
+  async function run(
+    method: 'list' | 'detail' | 'stats',
+    params: Record<string, unknown>,
+  ) {
     if (pending || !current()) return
     setPending(true)
     setError('')
@@ -84,7 +94,8 @@ export function CollectionBrowser({
         setDetail(result)
       }
     } catch {
-      if (current()) setError('Collection browsing is unavailable on this agent.')
+      if (current())
+        setError('Collection browsing is unavailable on this agent.')
     } finally {
       if (current()) setPending(false)
     }
@@ -98,7 +109,8 @@ export function CollectionBrowser({
       return
     }
     try {
-      if (!(await openNote(url)) && current()) setError('Could not open the note.')
+      if (!(await openNote(url)) && current())
+        setError('Could not open the note.')
     } catch {
       if (current()) setError('Could not open the note.')
     }
@@ -109,14 +121,26 @@ export function CollectionBrowser({
       <h2>Collection</h2>
       <p>Browse saved notes without changing memory.</p>
       <div className="bb-notebook-diagnostic-actions">
-        <Button type="button" variant="outline" disabled={pending} onClick={() => void run('list', { offset: 0, limit: 10 })}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void run('list', { offset: 0, limit: 10 })}
+        >
           Browse collection
         </Button>
-        <Button type="button" variant="outline" disabled={pending} onClick={() => void run('stats', {})}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={pending}
+          onClick={() => void run('stats', {})}
+        >
           Load statistics
         </Button>
       </div>
-      {count !== null ? <p>Organized notes on server: {count} (before local suppression)</p> : null}
+      {count !== null ? (
+        <p>Organized notes on server: {count} (before local suppression)</p>
+      ) : null}
       {pending ? <p role="status">Loading collection…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {page ? (
@@ -126,7 +150,13 @@ export function CollectionBrowser({
               <li key={note.id} className="bb-notebook-note">
                 <h3>{note.title || 'Untitled note'}</h3>
                 <p className="bb-notebook-excerpt">{note.body}</p>
-                <Button type="button" size="sm" variant="ghost" disabled={pending} onClick={() => void run('detail', { id: note.id })}>
+                <Button
+                  type="button"
+                  size="sm"
+                  variant="ghost"
+                  disabled={pending}
+                  onClick={() => void run('detail', { id: note.id })}
+                >
                   Read full note
                 </Button>
               </li>
@@ -134,10 +164,27 @@ export function CollectionBrowser({
           </ul>
           {!page.items.length ? <p>No visible notes on this page.</p> : null}
           <div className="bb-notebook-diagnostic-actions">
-            <Button type="button" variant="outline" disabled={pending || offset === 0} onClick={() => void run('list', { offset: Math.max(0, offset - 10), limit: 10 })}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || offset === 0}
+              onClick={() =>
+                void run('list', {
+                  offset: Math.max(0, offset - 10),
+                  limit: 10,
+                })
+              }
+            >
               Previous page
             </Button>
-            <Button type="button" variant="outline" disabled={pending || page.next_offset === null} onClick={() => void run('list', { offset: page.next_offset, limit: 10 })}>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || page.next_offset === null}
+              onClick={() =>
+                void run('list', { offset: page.next_offset, limit: 10 })
+              }
+            >
               Next page
             </Button>
           </div>
@@ -147,9 +194,19 @@ export function CollectionBrowser({
         <article className="bb-notebook-note" aria-label="Note detail">
           <h3>{detail.title || 'Untitled note'}</h3>
           <p className="bb-notebook-excerpt">{detail.body}</p>
-          {detail.truncated ? <p>Note exceeds the display limit. Open BrainBro for the full text.</p> : null}
-          {openNote ? <Button type="button" variant="outline" onClick={() => void open()}>Open in BrainBro</Button> : null}
-          <Button type="button" variant="ghost" onClick={() => setDetail(null)}>Close note</Button>
+          {detail.truncated ? (
+            <p>
+              Note exceeds the display limit. Open BrainBro for the full text.
+            </p>
+          ) : null}
+          {openNote ? (
+            <Button type="button" variant="outline" onClick={() => void open()}>
+              Open in BrainBro
+            </Button>
+          ) : null}
+          <Button type="button" variant="ghost" onClick={() => setDetail(null)}>
+            Close note
+          </Button>
         </article>
       ) : null}
     </section>

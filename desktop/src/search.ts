@@ -34,7 +34,8 @@ function brainBroError(
       return {
         type: 'error',
         title: 'Memory recall is blocked',
-        description: 'Ask the agent administrator to reconcile local and BrainBro memory before searching again.',
+        description:
+          'Ask the agent administrator to reconcile local and BrainBro memory before searching again.',
       }
     case 'configuration':
     case "Configure BrainBro in this profile's .env.":

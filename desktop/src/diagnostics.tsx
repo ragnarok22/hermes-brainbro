@@ -24,7 +24,13 @@ type ConnectionStatus = SyncStatus & {
 }
 
 type QueuePage = {
-  items: { sequence: number; operation_id: string; action: string; target: string; last_error: string | null }[]
+  items: {
+    sequence: number
+    operation_id: string
+    action: string
+    target: string
+    last_error: string | null
+  }[]
   next_offset: number | null
 }
 type DiagnosticsResult =
@@ -104,7 +110,11 @@ export function Diagnostics({
       const result = await requestAgent<DiagnosticsResult>(
         route,
         action,
-        action === 'retry_sync' ? { confirm: true } : action === 'queue_page' ? { offset, limit: 20 } : {},
+        action === 'retry_sync'
+          ? { confirm: true }
+          : action === 'queue_page'
+            ? { offset, limit: 20 }
+            : {},
         current,
       )
       if (!result || !current()) return
@@ -171,7 +181,12 @@ export function Diagnostics({
           >
             {pending === 'sync_status' ? 'Refreshing queue…' : 'Refresh queue'}
           </Button>
-          <Button type="button" variant="outline" disabled={!!pending} onClick={() => void run('queue_page')}>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={!!pending}
+            onClick={() => void run('queue_page')}
+          >
             Inspect pending operations
           </Button>
           {canRetry ? (
@@ -191,15 +206,39 @@ export function Diagnostics({
             <ul className="bb-notebook-notes">
               {queuePage.items.map((item) => (
                 <li className="bb-notebook-note" key={item.operation_id}>
-                  <h3>#{item.sequence} · {item.action} · {item.target}</h3>
-                  <p>{item.last_error ? describeError(item.last_error, 'Sync error') : 'Pending'}</p>
+                  <h3>
+                    #{item.sequence} · {item.action} · {item.target}
+                  </h3>
+                  <p>
+                    {item.last_error
+                      ? describeError(item.last_error, 'Sync error')
+                      : 'Pending'}
+                  </p>
                 </li>
               ))}
             </ul>
             {!queuePage.items.length ? <p>No pending operations.</p> : null}
             <div className="bb-notebook-diagnostic-actions">
-              <Button type="button" variant="outline" disabled={!!pending || queueOffset === 0} onClick={() => void run('queue_page', Math.max(0, queueOffset - 20))}>Previous operations</Button>
-              <Button type="button" variant="outline" disabled={!!pending || queuePage.next_offset === null} onClick={() => void run('queue_page', queuePage.next_offset ?? 0)}>Next operations</Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!!pending || queueOffset === 0}
+                onClick={() =>
+                  void run('queue_page', Math.max(0, queueOffset - 20))
+                }
+              >
+                Previous operations
+              </Button>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={!!pending || queuePage.next_offset === null}
+                onClick={() =>
+                  void run('queue_page', queuePage.next_offset ?? 0)
+                }
+              >
+                Next operations
+              </Button>
             </div>
           </section>
         ) : null}
@@ -253,10 +292,16 @@ function DiagnosticSummary({
         <dd>{connectionLabel}</dd>
       </div>
       {connection?.latency_ms != null ? (
-        <div><dt>Connection latency</dt><dd>{connection.latency_ms} ms</dd></div>
+        <div>
+          <dt>Connection latency</dt>
+          <dd>{connection.latency_ms} ms</dd>
+        </div>
       ) : null}
       {sync?.recall_blocked ? (
-        <div><dt>Memory recall</dt><dd role="alert">Blocked — administrator reconciliation required</dd></div>
+        <div>
+          <dt>Memory recall</dt>
+          <dd role="alert">Blocked — administrator reconciliation required</dd>
+        </div>
       ) : null}
       <div>
         <dt>Collection permission</dt>

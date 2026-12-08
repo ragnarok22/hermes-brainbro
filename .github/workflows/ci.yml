@@ -45,24 +45,7 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - name: Verify formatted sources and reproducible Desktop bundle
-        run: |
-          npm run format
-          npm run build
-          if ! git diff --quiet -- src tests plugin.js; then
-            node --input-type=module <<'JS'
-          import { execFileSync } from 'node:child_process'
-          import { readFileSync } from 'node:fs'
-          for (const file of execFileSync('git', ['diff', '--name-only', '--', 'src', 'tests', 'plugin.js'], { encoding: 'utf8' }).trim().split('\n')) {
-            if (!file) continue
-            console.log('REPRO_FILE:' + file)
-            const encoded = readFileSync('../' + file).toString('base64')
-            for (let i = 0; i < encoded.length; i += 120) console.log('REPRO_CHUNK:' + encoded.slice(i, i + 120))
-            console.log('REPRO_END')
-          }
-          JS
-            exit 1
-          fi
+      - run: npm run check:bundle
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck

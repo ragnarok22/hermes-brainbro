@@ -26,7 +26,13 @@ import { notebookStyles } from './styles'
 
 type View = 'notes' | 'connection'
 
-export function App({ view = 'notes', openNote }: { view?: View; openNote?: OpenNote }) {
+export function App({
+  view = 'notes',
+  openNote,
+}: {
+  view?: View
+  openNote?: OpenNote
+}) {
   const epoch = useGatewayActivationEpoch()
   const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState('')
@@ -290,7 +296,9 @@ function Search({
         {searchAnnouncement(state)}
       </p>
       <SearchFeedback state={state} reload={reload} />
-      {route ? <CollectionBrowser route={route} epoch={epoch} openNote={openNote} /> : null}
+      {route ? (
+        <CollectionBrowser route={route} epoch={epoch} openNote={openNote} />
+      ) : null}
     </main>
   )
 }
