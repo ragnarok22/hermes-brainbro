@@ -17,7 +17,7 @@ import {
   useRef,
   useState,
 } from 'react'
-import { type AgentRoster, agentGroups, routeKey } from './agents'
+import { type AgentRoster, agentGroups } from './agents'
 import { type Note, type SearchState, searchAgent } from './search'
 import { notebookStyles } from './styles'
 
@@ -45,7 +45,9 @@ function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
   const [metadata, setMetadata] = useState<AgentRoster>()
   const [selected, setSelected] = useState('')
   const groups = routes ? agentGroups(routes, metadata) : []
-  const agent = groups.flatMap((group) => group.agents).find((item) => item.key === selected)
+  const agent = groups
+    .flatMap((group) => group.agents)
+    .find((item) => item.key === selected)
   const loading = !routes && !rosterFailed
   const guidance = loading
     ? 'Loading Hermes agents…'
@@ -94,11 +96,15 @@ function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
               value={selected}
               onChange={(event) => setSelected(event.target.value)}
             >
-              <option value="">{loading ? 'Loading agents…' : 'Choose an agent'}</option>
+              <option value="">
+                {loading ? 'Loading agents…' : 'Choose an agent'}
+              </option>
               {groups.map((group) => (
                 <optgroup key={group.key} label={group.label}>
                   {group.agents.map((item) => (
-                    <option key={item.key} value={item.key}>{item.name}</option>
+                    <option key={item.key} value={item.key}>
+                      {item.name}
+                    </option>
                   ))}
                 </optgroup>
               ))}
@@ -119,7 +125,8 @@ function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
       </header>
       {rosterFailed ? (
         <p className="bb-notebook-roster-error" role="alert">
-          Could not load Hermes agents. Check your connection and reload the list.
+          Could not load Hermes agents. Check your connection and reload the
+          list.
         </p>
       ) : null}
       <Search
@@ -196,52 +203,90 @@ function Search({
               value={query}
               onChange={(event) => setQuery(event.target.value)}
             />
-            <Button type="submit" disabled={!route || pending || !query.trim()}>
+            <Button
+              type="submit"
+              disabled={!route || !query.trim()}
+              aria-disabled={pending || undefined}
+            >
               <Codicon name="search" size={16} />
               Search
             </Button>
           </div>
           <p id={hintId} className="bb-notebook-hint">
-            {label ? <>Collection for <strong>{label}</strong></> : guidance}
-          </p>
-          <p className="bb-notebook-announcement" role="status">
-            {pending ? 'Searching notes…' : ''}
+            {label ? (
+              <>
+                Collection for <strong>{label}</strong>
+              </>
+            ) : (
+              guidance
+            )}
           </p>
         </form>
       </section>
-
-      {state.type === 'error' ? (
-        <section className="bb-notebook-state">
-          <div role="alert">
-            <h2>{state.title}</h2>
-            <p>{state.description}</p>
-          </div>
-          {state.reload ? (
-            <Button type="button" variant="outline" onClick={reload}>
-              Reload agents
-            </Button>
-          ) : null}
-        </section>
-      ) : null}
-
-      {state.type === 'results' ? (
-        <section aria-labelledby="brainbro-results">
-          <h2 id="brainbro-results" className="bb-notebook-results-heading">
-            {state.items.length ? 'Search results' : 'No matching notes'}
-          </h2>
-          <p className="bb-notebook-result-count" role="status">
-            {state.items.length
-              ? `${state.items.length} ${state.items.length === 1 ? 'note' : 'notes'} found`
-              : 'Try a shorter phrase or a different detail you remember.'}
-          </p>
-          {state.items.length ? (
-            <ul className="bb-notebook-notes">
-              {state.items.map((note) => <NoteResult key={note.id} note={note} />)}
-            </ul>
-          ) : null}
-        </section>
-      ) : null}
+      <p className="bb-notebook-announcement" role="status">
+        {searchAnnouncement(state)}
+      </p>
+      <SearchFeedback state={state} reload={reload} />
     </main>
+  )
+}
+
+function searchAnnouncement(state: SearchState) {
+  if (state.type === 'pending') return 'Searching notes…'
+  if (state.type !== 'results') return ''
+  const count = state.items.length
+  return count === 1 ? '1 note found' : `${count} notes found`
+}
+
+function SearchFeedback({
+  state,
+  reload,
+}: {
+  state: SearchState
+  reload: () => void
+}) {
+  if (state.type === 'error') {
+    return (
+      <section className="bb-notebook-state">
+        <div role="alert">
+          <h2>{state.title}</h2>
+          <p>{state.description}</p>
+        </div>
+        {state.reload ? (
+          <Button type="button" variant="outline" onClick={reload}>
+            Reload agents
+          </Button>
+        ) : null}
+      </section>
+    )
+  }
+  if (state.type === 'pending')
+    return (
+      <p className="bb-notebook-progress" aria-hidden="true">
+        Searching notes…
+      </p>
+    )
+  if (state.type !== 'results') return null
+
+  const count = state.items.length
+  return (
+    <section aria-labelledby="brainbro-results">
+      <h2 id="brainbro-results" className="bb-notebook-results-heading">
+        {count ? 'Search results' : 'No matching notes'}
+      </h2>
+      <p className="bb-notebook-result-count">
+        {count
+          ? searchAnnouncement(state)
+          : 'Try a shorter phrase or a different detail you remember.'}
+      </p>
+      {count ? (
+        <ul className="bb-notebook-notes">
+          {state.items.map((note) => (
+            <NoteResult key={note.id} note={note} />
+          ))}
+        </ul>
+      ) : null}
+    </section>
   )
 }
 
@@ -259,7 +304,8 @@ function NoteResult({ note }: { note: Note }) {
     <li className="bb-notebook-note">
       <h3>{title}</h3>
       <p id={excerptId} className="bb-notebook-excerpt">
-        {(expanded ? excerpt : `${preview}${hasMore ? '…' : ''}`) || 'No excerpt available.'}
+        {(expanded ? excerpt : `${preview}${hasMore ? '…' : ''}`) ||
+          'No excerpt available.'}
       </p>
       {hasMore ? (
         <Button

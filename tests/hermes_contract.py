@@ -171,7 +171,8 @@ def verify_profiles(home: Path, requests: list) -> None:
         before = len(requests)
         with serving(beta):
             search = lookup_rpc(RPC)
-            assert not search({"profile": "alpha", "query": "notes"}, session_id=None)["success"]
+            error = search({"profile": "alpha", "query": "notes"}, session_id=None)
+            assert not error["success"] and error["code"] == "profile_scope"
             assert providers["alpha"].prefetch("package managers") == ""
             assert providers["alpha"].recall_status() is None
         beta_env = beta / ".env"
@@ -184,7 +185,8 @@ def verify_profiles(home: Path, requests: list) -> None:
         )
         with serving(beta):
             search = lookup_rpc(RPC)
-            assert not search({"profile": "beta", "query": "notes"}, session_id=None)["success"]
+            error = search({"profile": "beta", "query": "notes"}, session_id=None)
+            assert not error["success"] and error["code"] == "configuration"
             assert not providers["beta"].is_available()
             assert providers["beta"].prefetch("package managers") == ""
         assert len(requests) == before, "A refused profile made an MCP request"

@@ -22,21 +22,22 @@ const second = {
   connectionId: 'work',
   mode: 'remote',
 }
-const ctx = { setInterval: () => () => {}, registerMany: () => () => {} }
-
 beforeEach(() => {
   vi.resetAllMocks()
   gatewayActivationEpoch.mockReturnValue(0)
   host.profileRoutes.mockResolvedValue([first, second])
+  host.agents.mockResolvedValue({
+    sources: [{ connectionId: 'work', label: 'Work server' }],
+    agents: [],
+  })
 })
 afterEach(cleanup)
 
-async function choose(name: string) {
-  const option = (await screen.findByRole('option', {
-    name,
-  })) as HTMLOptionElement
+async function choose(group: string) {
+  const machine = await screen.findByRole('group', { name: group })
+  const option = machine.querySelector('option')
   fireEvent.change(screen.getByLabelText('Hermes agent'), {
-    target: { value: option.value },
+    target: { value: option?.value },
   })
 }
 
@@ -52,8 +53,12 @@ test('uses the registered route and clears private results on agent change', asy
     success: true,
     items: [{ id: 'note', title: 'Saved fact', body: 'Private excerpt' }],
   })
-  render(<App ctx={ctx} />)
-  await choose('desk · work')
+  render(<App />)
+  expect((screen.getByRole('searchbox') as HTMLInputElement).disabled).toBe(
+    true,
+  )
+  await choose('Work server · Remote')
+  expect(screen.getByText('desk · Work server · Remote')).toBeTruthy()
   expect(host.requestProfile).not.toHaveBeenCalled()
   search()
   expect(await screen.findByText('Private excerpt')).toBeTruthy()
@@ -64,7 +69,7 @@ test('uses the registered route and clears private results on agent change', asy
     90000,
     { spawnPriority: 'foreground' },
   )
-  await choose('desk · Local')
+  await choose('This device')
   expect(screen.queryByText('Private excerpt')).toBeNull()
 })
 
@@ -75,8 +80,8 @@ test('discards a response that arrives after a gateway activation change', async
       finish = resolve
     }),
   )
-  render(<App ctx={ctx} />)
-  await choose('desk · Local')
+  render(<App />)
+  await choose('This device')
   search()
   await waitFor(() => expect(host.requestProfile).toHaveBeenCalledOnce())
   gatewayActivationEpoch.mockReturnValue(1)
@@ -87,4 +92,70 @@ test('discards a response that arrives after a gateway activation change', async
     })
   })
   expect(screen.queryByText('Stale body')).toBeNull()
+})
+
+test('changing agents while a search is pending discards its results', async () => {
+  let finish: (value: unknown) => void = () => {}
+  host.requestProfile
+    .mockReturnValueOnce(
+      new Promise((resolve) => {
+        finish = resolve
+      }),
+    )
+    .mockResolvedValueOnce({ success: true, items: [] })
+  render(<App />)
+  await choose('This device')
+  search()
+  await waitFor(() => expect(host.requestProfile).toHaveBeenCalledOnce())
+  await choose('Work server · Remote')
+  search()
+  expect(await screen.findByText('No matching notes')).toBeTruthy()
+  await act(async () => {
+    finish({
+      success: true,
+      items: [{ id: 'old-agent', title: 'Stale note', body: 'Stale body' }],
+    })
+  })
+  expect(screen.queryByText('Stale note')).toBeNull()
+  expect(screen.getByText('No matching notes')).toBeTruthy()
+})
+
+test('expands the returned excerpt without making another request', async () => {
+  const excerpt = 'First line\nSecond line\nThird line\nMore from the note'
+  host.requestProfile.mockResolvedValue({
+    success: true,
+    items: [{ id: 'note', title: 'Backups', body: excerpt }],
+  })
+  render(<App />)
+  await choose('This device')
+  search()
+  const expand = await screen.findByRole('button', {
+    name: 'Show more: Backups',
+  })
+  expect(expand.getAttribute('aria-expanded')).toBe('false')
+  expect(screen.queryByText(/More from the note/)).toBeNull()
+  fireEvent.click(expand)
+  expect(screen.getByText(/More from the note/)).toBeTruthy()
+  expect(expand.getAttribute('aria-expanded')).toBe('true')
+  expect(host.requestProfile).toHaveBeenCalledOnce()
+})
+
+test('shows setup guidance for older agent backends and never renders gateway error details', async () => {
+  host.requestProfile
+    .mockResolvedValueOnce({
+      success: false,
+      error: "Configure BrainBro in this profile's .env.",
+    })
+    .mockRejectedValueOnce(
+      new Error('Method not found: private gateway detail'),
+    )
+  render(<App />)
+  await choose('This device')
+  search()
+  expect(await screen.findByText(/open Memory → BrainBro/)).toBeTruthy()
+  search()
+  expect(
+    await screen.findByText('BrainBro search is unavailable on this agent'),
+  ).toBeTruthy()
+  expect(screen.queryByText(/private gateway detail/)).toBeNull()
 })

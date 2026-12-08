@@ -1,15 +1,24 @@
 import type { ComponentProps } from 'react'
 import { vi } from 'vitest'
 
-export const host = { profileRoutes: vi.fn(), requestProfile: vi.fn() }
+export const host = {
+  agents: vi.fn(),
+  profileRoutes: vi.fn(),
+  requestProfile: vi.fn(),
+}
 export const gatewayActivationEpoch = vi.fn(() => 0)
+export const useGatewayActivationEpoch = gatewayActivationEpoch
 export const Button = ({
   variant,
-  loading,
+  size,
   ...props
-}: ComponentProps<'button'> & { variant?: string; loading?: boolean }) => (
+}: ComponentProps<'button'> & { variant?: string; size?: string }) => (
   <button {...props} />
 )
+export const Badge = ({
+  variant,
+  ...props
+}: ComponentProps<'span'> & { variant?: string }) => <span {...props} />
 export const Input = (props: ComponentProps<'input'>) => <input {...props} />
 export const ScrollArea = (props: ComponentProps<'div'>) => <div {...props} />
 export const Codicon = () => null

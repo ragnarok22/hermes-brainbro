@@ -17,18 +17,32 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
         or not isinstance(profile, str)
         or not profile
     ):
-        return {"success": False, "error": "Enter a search query of 1–500 characters."}
+        return {
+            "success": False,
+            "code": "invalid_arguments",
+            "error": "Enter a search query of 1–500 characters.",
+        }
 
     try:
         home = active_profile_home()
         # Hermes routes the request. The parameter can only assert its destination.
         if profile_name_for_home(home) != profile:
             raise ProfileError("Hermes profile identity mismatch.")
-        settings = profile_settings(home)
     except ProfileError:
-        return {"success": False, "error": "This Hermes profile could not be verified."}
+        return {
+            "success": False,
+            "code": "profile_scope",
+            "error": "This Hermes profile could not be verified.",
+        }
+
+    try:
+        settings = profile_settings(home)
     except ValueError:
-        return {"success": False, "error": "Configure BrainBro in this profile's .env."}
+        return {
+            "success": False,
+            "code": "configuration",
+            "error": "Configure BrainBro in this profile's .env.",
+        }
 
     try:
         store = MemoryStore(BrainBroClient(settings), home, primary=False)
@@ -36,5 +50,6 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
     except BrainBroError:
         return {
             "success": False,
+            "code": "search_failed",
             "error": "BrainBro search failed. Check the connection and token.",
         }

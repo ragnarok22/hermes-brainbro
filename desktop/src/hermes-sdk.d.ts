@@ -1,6 +1,7 @@
 // Narrow declaration of the public Hermes Desktop SDK used by this plugin.
 declare module '@hermes/plugin-sdk' {
   import type { ComponentProps, ComponentType, ReactNode } from 'react'
+  import type { AgentRoster } from './agents'
 
   export type ProfileRoute = {
     profile: string
@@ -10,7 +11,6 @@ declare module '@hermes/plugin-sdk' {
   }
 
   export interface PluginContext {
-    setInterval(callback: () => void, ms: number): () => void
     registerMany(
       contributions: Array<{
         id: string
@@ -24,7 +24,9 @@ declare module '@hermes/plugin-sdk' {
   export const ROUTES_AREA: string
   export const SIDEBAR_NAV_AREA: string
   export function gatewayActivationEpoch(): number
+  export function useGatewayActivationEpoch(): number
   export const host: {
+    agents?(): Promise<AgentRoster>
     profileRoutes(): Promise<ProfileRoute[]>
     requestProfile<T>(
       route: ProfileRoute,
@@ -35,7 +37,13 @@ declare module '@hermes/plugin-sdk' {
     ): Promise<T>
   }
   export const Button: ComponentType<
-    ComponentProps<'button'> & { variant?: 'outline'; loading?: boolean }
+    ComponentProps<'button'> & {
+      variant?: 'outline' | 'ghost'
+      size?: 'icon' | 'sm'
+    }
+  >
+  export const Badge: ComponentType<
+    ComponentProps<'span'> & { variant?: 'outline' }
   >
   export const Input: ComponentType<ComponentProps<'input'>>
   export const ScrollArea: ComponentType<ComponentProps<'div'>>

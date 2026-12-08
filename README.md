@@ -82,9 +82,9 @@ symlinked `.env` files, template references and shared overrides are rejected. A
 2. In **Hermes Market → Install from Git**, enter `ragnarok22/hermes-brainbro`
    and select **Desktop**. For a remote agent, install this half on the machine
    running Desktop. Review the source revision in the install dialog.
-3. Enable the Desktop half, open **BrainBro** in the sidebar, and choose a
-   Hermes agent before searching. The panel shows matching note titles and
-   excerpts from that agent's configured collection.
+3. Enable the Desktop half and open **BrainBro** in the sidebar. Choose a Hermes
+   agent from the menu (grouped by machine), then search for a topic or detail.
+   Use **Show more** to expand a longer excerpt from the agent's collection.
 
 Searches run only when submitted. The panel uses Hermes' profile-routed RPC for
 local and remote agents, clears results when the route changes, and keeps tokens

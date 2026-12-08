@@ -8,12 +8,14 @@ import {
 
 // src/app.tsx
 import {
+  Badge,
   Button,
   Codicon,
   gatewayActivationEpoch,
-  host,
+  host as host2,
   Input,
-  ScrollArea
+  ScrollArea,
+  useGatewayActivationEpoch
 } from "@hermes/plugin-sdk";
 import {
   useEffect,
@@ -22,7 +24,8 @@ import {
   useRef,
   useState
 } from "react";
-import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+
+// src/agents.ts
 function routeKey(route) {
   return JSON.stringify([
     route.connectionId,
@@ -31,205 +34,577 @@ function routeKey(route) {
     route.mode
   ]);
 }
-function App({ ctx }) {
-  const [epoch, setEpoch] = useState(gatewayActivationEpoch);
+function agentGroups(routes, metadata) {
+  const groups = /* @__PURE__ */ new Map();
+  const unique = new Map(routes.map((route) => [routeKey(route), route]));
+  const sources = new Map(
+    metadata?.sources?.map((source) => [source.connectionId, source.label])
+  );
+  const rows = new Map(
+    metadata?.agents?.map((row) => [
+      JSON.stringify([
+        row.connectionId,
+        row.profile,
+        row.targetProfile || row.profile
+      ]),
+      row
+    ])
+  );
+  for (const [key, route] of unique) {
+    const row = rows.get(
+      JSON.stringify([route.connectionId, route.profile, route.targetProfile])
+    );
+    const source = sources.get(route.connectionId);
+    const machine = route.mode === "local" ? "This device" : source?.trim() || row?.connectionLabel?.trim() || route.connectionId;
+    const groupKey = JSON.stringify([route.mode, route.connectionId]);
+    const group = groups.get(groupKey) ?? {
+      key: groupKey,
+      label: route.mode === "local" ? machine : `${machine} \xB7 Remote`,
+      agents: []
+    };
+    const name = row?.profileMetadata?.display_name?.trim() || route.profile;
+    group.agents.push({ key, route, name, label: `${name} \xB7 ${group.label}` });
+    groups.set(groupKey, group);
+  }
+  for (const group of groups.values()) {
+    const counts = /* @__PURE__ */ new Map();
+    for (const { name } of group.agents) {
+      counts.set(name, (counts.get(name) ?? 0) + 1);
+    }
+    for (const agent of group.agents) {
+      if ((counts.get(agent.name) ?? 0) < 2) continue;
+      agent.name = `${agent.name} (${agent.route.targetProfile})`;
+      agent.label = `${agent.name} \xB7 ${group.label}`;
+    }
+  }
+  return [...groups.values()];
+}
+
+// src/search.ts
+import { host } from "@hermes/plugin-sdk";
+var changedRoute = {
+  type: "error",
+  title: "Couldn\u2019t verify the selected agent",
+  description: "Reload the agent list and choose the agent again.",
+  reload: true
+};
+function brainBroError(response) {
+  switch (response.code ?? response.error) {
+    case "configuration":
+    case "Configure BrainBro in this profile's .env.":
+      return {
+        type: "error",
+        title: "BrainBro needs to be set up",
+        description: "In this agent\u2019s settings, open Memory \u2192 BrainBro \u2192 Full config, then search again."
+      };
+    case "profile_scope":
+    case "This Hermes profile could not be verified.":
+      return changedRoute;
+    case "invalid_arguments":
+    case "Enter a search query of 1\u2013500 characters.":
+      return {
+        type: "error",
+        title: "Check the search text",
+        description: "Enter a phrase between 1 and 500 characters and try again."
+      };
+    default:
+      return {
+        type: "error",
+        title: "BrainBro couldn\u2019t search this collection",
+        description: "Check the BrainBro connection and token in this agent\u2019s Memory settings, then try again."
+      };
+  }
+}
+function gatewayError(error) {
+  const message = error instanceof Error ? error.message : "";
+  if (/32601|unknown method|method not found|plugin-rpc-v1/i.test(message)) {
+    return {
+      type: "error",
+      title: "BrainBro search is unavailable on this agent",
+      description: "Install or update the BrainBro agent plugin, enable it, and restart the agent\u2019s gateway."
+    };
+  }
+  if (/\b401\b|\b403\b|permission.denied|unauthori[sz]ed|forbidden/i.test(message)) {
+    return {
+      type: "error",
+      title: "Hermes denied access to this agent",
+      description: "Check your connection permissions in Hermes Desktop and try again."
+    };
+  }
+  if (/timed? ?out|deadline/i.test(message)) {
+    return {
+      type: "error",
+      title: "The agent took too long to respond",
+      description: "Check that the agent is connected, then submit your search again."
+    };
+  }
+  return {
+    type: "error",
+    title: "Couldn\u2019t reach the agent",
+    description: "Check the agent\u2019s connection in Hermes Desktop, then try searching again."
+  };
+}
+async function searchAgent(route, query, current) {
+  try {
+    const routes = await host.profileRoutes();
+    if (!current()) return;
+    const key = routeKey(route);
+    const registered = routes.find((item) => routeKey(item) === key);
+    if (!registered) return changedRoute;
+    const response = await host.requestProfile(
+      registered,
+      "plugin.brainbro.desktop.search",
+      { profile: registered.targetProfile, query },
+      9e4,
+      { spawnPriority: "foreground" }
+    );
+    return response.success ? { type: "results", items: response.items } : brainBroError(response);
+  } catch (error) {
+    return gatewayError(error);
+  }
+}
+
+// src/styles.ts
+var notebookStyles = `
+  .bb-notebook {
+    --bb-ink: var(--ui-text-primary, var(--foreground));
+    --bb-muted: var(--ui-text-secondary, var(--muted-foreground));
+    --bb-rule: var(--ui-stroke-primary, var(--border));
+    --bb-accent: var(--ui-accent, var(--primary));
+    --bb-paper: var(--ui-bg-card, var(--card));
+    min-width: 0;
+    color: var(--bb-ink);
+    container-type: inline-size;
+  }
+
+  .bb-notebook-bar,
+  .bb-notebook-brand,
+  .bb-notebook-agents,
+  .bb-notebook-picker {
+    display: flex;
+    align-items: center;
+    gap: .625rem;
+    min-width: 0;
+  }
+
+  .bb-notebook-bar {
+    flex-wrap: wrap;
+    justify-content: space-between;
+    padding: .625rem 1rem;
+    border-bottom: 1px solid var(--bb-rule);
+    background: var(--ui-bg-chrome, var(--background));
+    font-size: .875rem;
+  }
+
+  .bb-notebook-brand > :first-child {
+    color: var(--bb-accent);
+  }
+
+  .bb-notebook-picker span {
+    color: var(--bb-muted);
+    flex: none;
+  }
+
+  .bb-notebook-picker select {
+    min-width: 0;
+    width: 12rem;
+    max-width: 100%;
+    min-height: 2.25rem;
+    padding: .25rem .5rem;
+    color: var(--bb-ink);
+    background: var(--ui-bg-elevated, var(--background));
+    border: 1px solid var(--bb-rule);
+    border-radius: .5rem;
+    font: inherit;
+    text-overflow: ellipsis;
+  }
+
+  .bb-notebook-picker select:focus-visible,
+  .bb-notebook :is(button, input):focus-visible {
+    outline: 2px solid var(--bb-accent);
+    outline-offset: 2px;
+  }
+
+  .bb-notebook-page {
+    width: 100%;
+    max-width: 49rem;
+    margin: 0 auto;
+    padding: clamp(1rem, 5cqw, 3rem);
+    display: grid;
+    gap: 1.75rem;
+  }
+
+  .bb-notebook-cover {
+    min-width: 0;
+    padding: clamp(1rem, 4cqw, 2rem);
+    border: 1px solid var(--bb-rule);
+    border-top: 3px solid color-mix(in srgb, var(--bb-accent) 65%, var(--bb-rule));
+    border-radius: .75rem;
+    background: var(--bb-paper);
+    background-image: radial-gradient(ellipse at top left, color-mix(in srgb, var(--bb-accent) 9%, transparent), transparent 65%);
+  }
+
+  .bb-notebook-emblem {
+    display: grid;
+    place-items: center;
+    width: 2.75rem;
+    height: 2.75rem;
+    margin-bottom: .875rem;
+    color: var(--bb-accent);
+    background: color-mix(in srgb, var(--bb-accent) 12%, var(--bb-paper));
+    border-radius: .625rem;
+  }
+
+  .bb-notebook-cover h1 {
+    font: 500 clamp(1.85rem, 6cqw, 2.65rem)/1.1 "Iowan Old Style", "Palatino Linotype", Georgia, serif;
+    letter-spacing: -.035em;
+    margin: 0;
+  }
+
+  .bb-notebook-intro,
+  .bb-notebook-hint,
+  .bb-notebook-progress,
+  .bb-notebook-result-count,
+  .bb-notebook-state p {
+    color: var(--bb-muted);
+    font-size: .875rem;
+    line-height: 1.55;
+    overflow-wrap: anywhere;
+  }
+
+  .bb-notebook-intro { margin: .625rem 0 1.5rem; }
+
+  .bb-notebook-form label {
+    display: block;
+    font-size: .875rem;
+    font-weight: 600;
+  }
+
+  .bb-notebook-controls {
+    display: flex;
+    gap: .625rem;
+    margin: .375rem 0 .625rem;
+  }
+
+  .bb-notebook-controls input {
+    flex: 1;
+    min-width: 0;
+    min-height: 2.625rem;
+  }
+
+  .bb-notebook-controls button {
+    flex: none;
+    min-width: 6rem;
+  }
+
+  .bb-notebook-hint,
+  .bb-notebook-progress { margin: 0; }
+
+  .bb-notebook-hint strong { color: var(--bb-ink); }
+
+  .bb-notebook-announcement {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+  }
+
+  .bb-notebook-state,
+  .bb-notebook-roster-error {
+    padding: 1rem;
+    background: var(--bb-paper);
+    border: 1px solid var(--bb-rule);
+    border-radius: .5rem;
+  }
+
+  .bb-notebook-roster-error { margin: .75rem 1rem 0; }
+  .bb-notebook-state button { margin-top: .75rem; }
+
+  .bb-notebook-state h2,
+  .bb-notebook-results-heading {
+    margin: 0;
+    font-size: 1rem;
+    font-weight: 650;
+  }
+
+  .bb-notebook-state p,
+  .bb-notebook-result-count { margin: .25rem 0 0; }
+
+  .bb-notebook-notes {
+    display: grid;
+    min-width: 0;
+    gap: .625rem;
+    padding: 0;
+    margin: .875rem 0 0;
+    list-style: none;
+  }
+
+  .bb-notebook-note {
+    min-width: 0;
+    padding: .875rem 1rem;
+    border: 1px solid var(--bb-rule);
+    border-inline-start: 2px solid color-mix(in srgb, var(--bb-accent) 50%, var(--bb-rule));
+    border-radius: .5rem;
+    background: var(--bb-paper);
+  }
+
+  .bb-notebook-note h3 {
+    margin: 0;
+    font-size: .9375rem;
+    font-weight: 650;
+    overflow-wrap: anywhere;
+  }
+
+  .bb-notebook-excerpt {
+    margin: .375rem 0 0;
+    color: var(--bb-muted);
+    font-size: .875rem;
+    line-height: 1.6;
+    white-space: pre-wrap;
+    overflow-wrap: anywhere;
+  }
+
+  .bb-notebook-note button { margin-top: .375rem; }
+
+  @container (max-width: 28rem) {
+    .bb-notebook-agents { width: 100%; }
+    .bb-notebook-picker { flex: 1; }
+    .bb-notebook-picker select { flex: 1; }
+    .bb-notebook-controls { flex-wrap: wrap; }
+    .bb-notebook-controls input { flex-basis: 100%; }
+    .bb-notebook-controls button { margin-inline-start: auto; }
+  }
+`;
+
+// src/app.tsx
+import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+function App() {
+  const epoch = useGatewayActivationEpoch();
   const [attempt, setAttempt] = useState(0);
-  useEffect(() => {
-    return ctx.setInterval(() => setEpoch(gatewayActivationEpoch()), 250);
-  }, [ctx]);
-  return /* @__PURE__ */ jsx(ScrollArea, { className: "h-full min-h-0 w-full", children: /* @__PURE__ */ jsxs("main", { className: "mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-8", children: [
-    /* @__PURE__ */ jsxs("header", { className: "border-b border-border pb-5", children: [
-      /* @__PURE__ */ jsxs("div", { className: "mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground", children: [
-        /* @__PURE__ */ jsx(Codicon, { name: "notebook", size: 16 }),
-        "BrainBro \xB7 Read only"
-      ] }),
-      /* @__PURE__ */ jsx("h1", { className: "text-3xl font-semibold tracking-tight", children: "Memory search" }),
-      /* @__PURE__ */ jsx("p", { className: "mt-2 text-sm text-muted-foreground", children: "Find saved notes in the BrainBro collection connected to a Hermes agent." })
-    ] }),
-    /* @__PURE__ */ jsx(
-      AgentSearch,
+  return /* @__PURE__ */ jsxs(Fragment, { children: [
+    /* @__PURE__ */ jsx("style", { children: notebookStyles }),
+    /* @__PURE__ */ jsx(ScrollArea, { className: "h-full min-h-0 w-full", children: /* @__PURE__ */ jsx(
+      Notebook,
       {
         epoch,
         reload: () => setAttempt((value) => value + 1)
       },
       `${epoch}:${attempt}`
-    )
-  ] }) });
+    ) })
+  ] });
 }
-function AgentSearch({ epoch, reload }) {
-  const [roster, setRoster] = useState(null);
+function Notebook({ epoch, reload }) {
+  const [routes, setRoutes] = useState(null);
+  const [rosterFailed, setRosterFailed] = useState(false);
+  const [metadata, setMetadata] = useState();
   const [selected, setSelected] = useState("");
-  const routes = roster && "routes" in roster ? roster.routes : [];
-  const route = routes.find((item) => routeKey(item) === selected);
+  const groups = routes ? agentGroups(routes, metadata) : [];
+  const agent = groups.flatMap((group) => group.agents).find((item) => item.key === selected);
+  const loading = !routes && !rosterFailed;
+  const guidance = loading ? "Loading Hermes agents\u2026" : rosterFailed ? "Reload agents to try again." : groups.length ? "Choose a Hermes agent to start searching." : "Connect a Hermes agent, then reload the list.";
   useEffect(() => {
-    let current = true;
-    host.profileRoutes().then(
+    let mounted = true;
+    const current = () => mounted && gatewayActivationEpoch() === epoch;
+    host2.profileRoutes().then(
       (items) => {
-        if (current && gatewayActivationEpoch() === epoch) {
-          setRoster({
-            routes: [
-              ...new Map(items.map((item) => [routeKey(item), item])).values()
-            ]
-          });
-        }
+        if (current()) setRoutes(items);
       },
       () => {
-        if (current && gatewayActivationEpoch() === epoch) {
-          setRoster({
-            error: "Could not load Hermes agents. Check the connection and try again."
-          });
-        }
+        if (current()) setRosterFailed(true);
+      }
+    );
+    host2.agents?.().then(
+      (roster) => {
+        if (current()) setMetadata(roster);
+      },
+      () => {
       }
     );
     return () => {
-      current = false;
+      mounted = false;
     };
   }, [epoch]);
-  return /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsxs("div", { className: "flex flex-wrap items-end gap-2", children: [
-      /* @__PURE__ */ jsxs("label", { className: "flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium", children: [
-        "Hermes agent",
-        /* @__PURE__ */ jsxs(
-          "select",
+  return /* @__PURE__ */ jsxs("div", { className: "bb-notebook", children: [
+    /* @__PURE__ */ jsxs("header", { className: "bb-notebook-bar", children: [
+      /* @__PURE__ */ jsxs("div", { className: "bb-notebook-brand", children: [
+        /* @__PURE__ */ jsx(Codicon, { name: "notebook", size: 18 }),
+        /* @__PURE__ */ jsx("strong", { children: "BrainBro" }),
+        /* @__PURE__ */ jsx(Badge, { variant: "outline", children: "Read only" })
+      ] }),
+      /* @__PURE__ */ jsxs("div", { className: "bb-notebook-agents", children: [
+        /* @__PURE__ */ jsxs("label", { className: "bb-notebook-picker", children: [
+          /* @__PURE__ */ jsx("span", { children: "Hermes agent" }),
+          /* @__PURE__ */ jsxs(
+            "select",
+            {
+              disabled: !groups.length,
+              value: selected,
+              onChange: (event) => setSelected(event.target.value),
+              children: [
+                /* @__PURE__ */ jsx("option", { value: "", children: loading ? "Loading agents\u2026" : "Choose an agent" }),
+                groups.map((group) => /* @__PURE__ */ jsx("optgroup", { label: group.label, children: group.agents.map((item) => /* @__PURE__ */ jsx("option", { value: item.key, children: item.name }, item.key)) }, group.key))
+              ]
+            }
+          )
+        ] }),
+        /* @__PURE__ */ jsx(
+          Button,
           {
-            className: "h-9 w-full rounded-md border border-input bg-background px-3 text-sm",
-            disabled: routes.length === 0,
-            value: selected,
-            onChange: (event) => setSelected(event.target.value),
-            children: [
-              /* @__PURE__ */ jsx("option", { value: "", children: "Select an agent" }),
-              routes.map((item) => /* @__PURE__ */ jsxs("option", { value: routeKey(item), children: [
-                item.profile,
-                " \xB7",
-                " ",
-                item.mode === "local" ? "Local" : item.connectionId
-              ] }, routeKey(item)))
-            ]
+            type: "button",
+            variant: "outline",
+            size: "icon",
+            title: "Reload agents",
+            "aria-label": "Reload agents",
+            disabled: loading,
+            onClick: reload,
+            children: /* @__PURE__ */ jsx(Codicon, { name: "refresh", size: 16 })
           }
         )
-      ] }),
-      /* @__PURE__ */ jsx(
-        Button,
-        {
-          type: "button",
-          variant: "outline",
-          disabled: !roster,
-          onClick: reload,
-          children: "Reload agents"
-        }
-      )
+      ] })
     ] }),
-    !roster ? /* @__PURE__ */ jsx("p", { role: "status", children: "Loading Hermes agents\u2026" }) : null,
-    roster && "error" in roster ? /* @__PURE__ */ jsx("p", { role: "alert", children: roster.error }) : null,
-    roster && "routes" in roster && !routes.length ? /* @__PURE__ */ jsx("p", { role: "status", children: "Connect a Hermes agent, then reload the list." }) : null,
-    route ? /* @__PURE__ */ jsx(Search, { route, epoch }, selected) : null
+    rosterFailed ? /* @__PURE__ */ jsx("p", { className: "bb-notebook-roster-error", role: "alert", children: "Could not load Hermes agents. Check your connection and reload the list." }) : null,
+    /* @__PURE__ */ jsx(
+      Search,
+      {
+        route: agent?.route,
+        epoch,
+        label: agent?.label,
+        guidance,
+        reload
+      },
+      agent?.key ?? "no-agent"
+    )
   ] });
 }
-function Search({ route, epoch }) {
+function Search({
+  route,
+  epoch,
+  label,
+  guidance,
+  reload
+}) {
   const queryId = useId();
+  const hintId = useId();
   const [query, setQuery] = useState("");
-  const [pending, setPending] = useState(false);
-  const [result, setResult] = useState(null);
+  const [state, setState] = useState({ type: "ready" });
   const active = useRef(false);
+  const pending = state.type === "pending";
   useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
     };
   }, []);
-  async function search(event) {
+  async function submit(event) {
     event.preventDefault();
     const text = query.trim();
     const current = () => active.current && epoch === gatewayActivationEpoch();
-    if (!text || text.length > 500 || pending || !current()) return;
-    setPending(true);
-    setResult(null);
-    try {
-      const routes = await host.profileRoutes();
-      if (!current()) return;
-      const registered = routes.find(
-        (item) => routeKey(item) === routeKey(route)
-      );
-      if (!registered) {
-        setResult({
-          success: false,
-          error: "This agent route changed. Reload agents and try again."
-        });
-        return;
-      }
-      const response = await host.requestProfile(
-        registered,
-        "plugin.brainbro.desktop.search",
-        { profile: registered.targetProfile, query: text },
-        9e4,
-        { spawnPriority: "foreground" }
-      );
-      if (current()) setResult(response);
-    } catch {
-      if (current()) {
-        setResult({
-          success: false,
-          error: "Could not reach BrainBro. Check that the plugin is enabled on this agent."
-        });
-      }
-    } finally {
-      setPending(false);
-    }
+    if (!route || !text || text.length > 500 || pending || !current()) return;
+    setState({ type: "pending" });
+    const result = await searchAgent(route, text, current);
+    if (result && current()) setState(result);
   }
-  return /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsxs("form", { className: "flex flex-wrap items-end gap-2", onSubmit: search, children: [
-      /* @__PURE__ */ jsxs(
-        "label",
-        {
-          htmlFor: queryId,
-          className: "flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium",
-          children: [
-            "Search notes",
-            /* @__PURE__ */ jsx(
-              Input,
-              {
-                id: queryId,
-                type: "search",
-                maxLength: 500,
-                required: true,
-                placeholder: "A topic or a detail you remember",
-                value: query,
-                onChange: (event) => setQuery(event.target.value)
-              }
-            )
-          ]
-        }
-      ),
-      /* @__PURE__ */ jsx(
-        Button,
-        {
-          type: "submit",
-          disabled: pending || !query.trim(),
-          loading: pending,
-          children: "Search"
-        }
-      )
-    ] }),
-    pending ? /* @__PURE__ */ jsx("p", { role: "status", children: "Searching the collection\u2026" }) : null,
-    result?.success === false ? /* @__PURE__ */ jsx("p", { role: "alert", children: result.error }) : null,
-    result?.success ? /* @__PURE__ */ jsxs(
-      "section",
-      {
-        "aria-label": "Search results",
-        className: "border-t border-border pt-4",
-        children: [
+  return /* @__PURE__ */ jsxs("main", { className: "bb-notebook-page", "aria-labelledby": "brainbro-heading", children: [
+    /* @__PURE__ */ jsxs("section", { className: "bb-notebook-cover", children: [
+      /* @__PURE__ */ jsx("div", { className: "bb-notebook-emblem", "aria-hidden": "true", children: /* @__PURE__ */ jsx(Codicon, { name: "notebook", size: 25 }) }),
+      /* @__PURE__ */ jsx("h1", { id: "brainbro-heading", children: "Find a saved note" }),
+      /* @__PURE__ */ jsx("p", { className: "bb-notebook-intro", children: "Search the BrainBro notes connected to your Hermes agent." }),
+      /* @__PURE__ */ jsxs("form", { className: "bb-notebook-form", onSubmit: submit, children: [
+        /* @__PURE__ */ jsx("label", { htmlFor: queryId, children: "Search notes" }),
+        /* @__PURE__ */ jsxs("div", { className: "bb-notebook-controls", children: [
           /* @__PURE__ */ jsx(
-            "p",
+            Input,
             {
-              role: "status",
-              className: "mb-3 text-xs font-semibold uppercase tracking-widest",
-              children: result.items.length ? `Matches \xB7 ${result.items.length}` : "No matching notes"
+              id: queryId,
+              type: "search",
+              "aria-describedby": hintId,
+              placeholder: "e.g. What did we decide about backups?",
+              maxLength: 500,
+              required: true,
+              disabled: !route,
+              value: query,
+              onChange: (event) => setQuery(event.target.value)
             }
           ),
-          /* @__PURE__ */ jsx("ul", { className: "divide-y divide-border", children: result.items.map((note) => /* @__PURE__ */ jsxs("li", { className: "break-words py-4", children: [
-            /* @__PURE__ */ jsx("h2", { className: "font-semibold", children: note.title || "Untitled note" }),
-            /* @__PURE__ */ jsx("p", { className: "mt-1 whitespace-pre-wrap text-sm text-muted-foreground", children: note.body })
-          ] }, note.id)) })
+          /* @__PURE__ */ jsxs(
+            Button,
+            {
+              type: "submit",
+              disabled: !route || !query.trim(),
+              "aria-disabled": pending || void 0,
+              children: [
+                /* @__PURE__ */ jsx(Codicon, { name: "search", size: 16 }),
+                "Search"
+              ]
+            }
+          )
+        ] }),
+        /* @__PURE__ */ jsx("p", { id: hintId, className: "bb-notebook-hint", children: label ? /* @__PURE__ */ jsxs(Fragment, { children: [
+          "Collection for ",
+          /* @__PURE__ */ jsx("strong", { children: label })
+        ] }) : guidance })
+      ] })
+    ] }),
+    /* @__PURE__ */ jsx("p", { className: "bb-notebook-announcement", role: "status", children: searchAnnouncement(state) }),
+    /* @__PURE__ */ jsx(SearchFeedback, { state, reload })
+  ] });
+}
+function searchAnnouncement(state) {
+  if (state.type === "pending") return "Searching notes\u2026";
+  if (state.type !== "results") return "";
+  const count = state.items.length;
+  return count === 1 ? "1 note found" : `${count} notes found`;
+}
+function SearchFeedback({
+  state,
+  reload
+}) {
+  if (state.type === "error") {
+    return /* @__PURE__ */ jsxs("section", { className: "bb-notebook-state", children: [
+      /* @__PURE__ */ jsxs("div", { role: "alert", children: [
+        /* @__PURE__ */ jsx("h2", { children: state.title }),
+        /* @__PURE__ */ jsx("p", { children: state.description })
+      ] }),
+      state.reload ? /* @__PURE__ */ jsx(Button, { type: "button", variant: "outline", onClick: reload, children: "Reload agents" }) : null
+    ] });
+  }
+  if (state.type === "pending")
+    return /* @__PURE__ */ jsx("p", { className: "bb-notebook-progress", "aria-hidden": "true", children: "Searching notes\u2026" });
+  if (state.type !== "results") return null;
+  const count = state.items.length;
+  return /* @__PURE__ */ jsxs("section", { "aria-labelledby": "brainbro-results", children: [
+    /* @__PURE__ */ jsx("h2", { id: "brainbro-results", className: "bb-notebook-results-heading", children: count ? "Search results" : "No matching notes" }),
+    /* @__PURE__ */ jsx("p", { className: "bb-notebook-result-count", children: count ? searchAnnouncement(state) : "Try a shorter phrase or a different detail you remember." }),
+    count ? /* @__PURE__ */ jsx("ul", { className: "bb-notebook-notes", children: state.items.map((note) => /* @__PURE__ */ jsx(NoteResult, { note }, note.id)) }) : null
+  ] });
+}
+function NoteResult({ note }) {
+  const excerptId = useId();
+  const [expanded, setExpanded] = useState(false);
+  const title = note.title.trim() || "Untitled note";
+  const excerpt = note.body.trim();
+  const firstLines = excerpt.split("\n").slice(0, 3).join("\n");
+  const characters = Array.from(firstLines);
+  const preview = characters.slice(0, 220).join("").trimEnd();
+  const hasMore = preview !== excerpt;
+  return /* @__PURE__ */ jsxs("li", { className: "bb-notebook-note", children: [
+    /* @__PURE__ */ jsx("h3", { children: title }),
+    /* @__PURE__ */ jsx("p", { id: excerptId, className: "bb-notebook-excerpt", children: (expanded ? excerpt : `${preview}${hasMore ? "\u2026" : ""}`) || "No excerpt available." }),
+    hasMore ? /* @__PURE__ */ jsxs(
+      Button,
+      {
+        type: "button",
+        variant: "ghost",
+        size: "sm",
+        "aria-expanded": expanded,
+        "aria-controls": excerptId,
+        "aria-label": `${expanded ? "Show less" : "Show more"}: ${title}`,
+        onClick: () => setExpanded(!expanded),
+        children: [
+          expanded ? "Show less" : "Show more",
+          /* @__PURE__ */ jsx(Codicon, { name: expanded ? "chevron-up" : "chevron-down", size: 14 })
         ]
       }
     ) : null
@@ -249,7 +624,7 @@ var index_default = {
         id: "page",
         area: ROUTES_AREA,
         data: { path },
-        render: () => /* @__PURE__ */ jsx2(App, { ctx })
+        render: () => /* @__PURE__ */ jsx2(App, {})
       },
       {
         id: "nav",

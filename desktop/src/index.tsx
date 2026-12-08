@@ -17,7 +17,7 @@ export default {
         id: 'page',
         area: ROUTES_AREA,
         data: { path },
-        render: () => <App ctx={ctx} />,
+        render: () => <App />,
       },
       {
         id: 'nav',
