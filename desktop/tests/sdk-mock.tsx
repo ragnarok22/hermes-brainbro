@@ -39,8 +39,12 @@ export function ConfirmDialog({
       <button
         type="button"
         onClick={async () => {
-          await onConfirm()
-          onClose()
+          try {
+            await onConfirm()
+            onClose()
+          } catch (error) {
+            console.error('Confirmation failed:', error)
+          }
         }}
       >
         {confirmLabel}

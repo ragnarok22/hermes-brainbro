@@ -17,10 +17,9 @@ import {
   ScrollArea,
   useGatewayActivationEpoch
 } from "@hermes/plugin-sdk";
-import {
+import React, {
   useEffect,
   useId as useId2,
-  useLayoutEffect as useLayoutEffect2,
   useRef as useRef2,
   useState as useState2
 } from "react";
@@ -731,7 +730,7 @@ function Search({
   const [state, setState] = useState2({ type: "ready" });
   const active = useRef2(false);
   const pending = state.type === "pending";
-  useLayoutEffect2(() => {
+  React.useLayoutEffect(() => {
     active.current = true;
     return () => {
       active.current = false;
