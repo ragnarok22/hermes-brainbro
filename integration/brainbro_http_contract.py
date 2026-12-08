@@ -1,5 +1,6 @@
 """Copied into BrainBro's Django test tree by CI; exercises real loopback HTTP."""
 
+from dataclasses import replace
 from io import StringIO
 
 import pytest
@@ -38,7 +39,10 @@ def test_real_http_contract(live_server, user, tmp_path):
     )
     client = BrainBroClient(settings)
     store = MemoryStore(client, tmp_path, primary=True)
-    assert store.status()["ready"]
+    status = store.status()
+    assert status["ready"] and status["authenticated"] and status["collection_verified"], status
+    assert status["collection_id"] == str(collection.id)
+    assert status["reachable"] and status["latency_ms"] >= 0
     original = client.call
 
     def lost_response(name, arguments):
@@ -53,11 +57,17 @@ def test_real_http_contract(live_server, user, tmp_path):
     assert Item.objects.filter(collections=collection).count() == 1
 
     restored = MemoryStore(BrainBroClient(settings), tmp_path, primary=True)
+    assert restored.status()["last_sync_error"] == "request_failed"
     restored.replay()
-    assert restored.outbox.pending() == 0
+    status = restored.status()
+    assert status["pending"] == 0 and status["last_sync_error"] is None
     assert MemoryOperation.objects.filter(collection=collection).count() == 1
     assert Item.objects.filter(collections=collection).count() == 1
     assert restored.search("distinctive")[0]["body"].startswith("Synthetic distinctive fact")
+
+    assert restored.remember("memory", "Synthetic distinctive fact", explicit=True)["synced"]
+    assert MemoryOperation.objects.filter(collection=collection).count() == 2
+    assert Item.objects.filter(collections=collection).count() == 1
 
     restored.replace("memory", "Synthetic distinctive fact", "Synthetic replacement fact")
     assert all("distinctive" not in item["body"] for item in restored.search("distinctive"))
@@ -86,8 +96,20 @@ def test_real_http_contract(live_server, user, tmp_path):
     wrong = BrainBroClient(
         Settings(url=settings.url, token=reader, collection_id=str(other.id), timeout=5)
     )
+    status = MemoryStore(wrong, tmp_path, primary=True).status()
+    assert status["reachable"] and status["authenticated"]
+    assert status["collection_id"] == str(other.id)
+    assert not status["collection_verified"] and not status["ready"]
+    assert status["error_code"] == "tool_refused"
     with pytest.raises(BrainBroError):
         wrong.call("memory_search", {"collection_id": str(other.id), "query": "test"})
+
+    invalid = BrainBroClient(replace(settings, token="unrecognized-token"))
+    status = MemoryStore(invalid, tmp_path, primary=True).status()
+    assert status["reachable"] and status["authenticated"] is False
+    assert not status["collection_verified"]
+    assert status["error_code"] == "authentication_rejected" and status["http_status"] == 401
+
     _, personal = ApiToken.issue(user, "Personal test token")
     with pytest.raises(BrainBroError):
         BrainBroClient(

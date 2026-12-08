@@ -109,9 +109,19 @@ the Desktop half is installed separately.
 ## Behavior
 
 - `brainbro_search`: bounded collection-filtered search. Archived notes are excluded on the server.
-- `brainbro_status`: read-only diagnostic, no secrets or note bodies.
+- `brainbro_status`: reports endpoint reachability, authentication when verified,
+  the configured collection and its permissions, and the probe latency in
+  milliseconds. It also shows the pending count and any saved error on the first
+  queued operation. It does not expose credentials or note bodies.
 - `brainbro_remember`, `brainbro_forget`: primary-agent, read-write operations. An accepted local queue entry is not a successful remote write. Forget archives an exact generated fact; it does not delete history.
-- Native add/replace/remove operations are queued; the provider replays one pending mutation after each completed primary turn. A lost response is safe to retry with the same operation ID. The queue lives in `brainbro-memory/` under the profile home and is separated by endpoint and collection. In recall-only, native remove/replace still suppress old exact generated notes locally, without remote mutation.
+- Native add/replace/remove operations are queued. After a completed primary turn
+  in `read-write` mode the provider replays up to five pending mutations in order,
+  stopping on the first failure. The queue and the error on its first pending
+  operation survive a restart.
+  Each retry uses the same operation ID and removes the entry only after BrainBro
+  acknowledges it. The queue lives in `brainbro-memory/` under the profile home,
+  separated by endpoint and collection. In `recall-only`, native remove/replace
+  still suppress old exact generated notes locally.
 - If a permanent conflict stalls the FIFO, inspect the server and pending count; do not delete the state database to clear an error. It contains pending text and tombstones. A user may explicitly re-add a fact in read-write mode; the tombstone clears only after acknowledged remote mutation, never before a later queued remove.
 - Each profile must explicitly own its URL, collection and token. Shared, interpolated or ambient credentials are refused. Use distinct collections for agents with different data access. No automatic publication or full transcript upload.
 

@@ -10,6 +10,7 @@ from brainbro_memory.client import BrainBroError
 def initialized(hermes):
     with patch.object(hermes.provider, "MemoryStore", autospec=True) as store:
         store.return_value.settings = hermes.profile.profile_settings(hermes.home)
+        store.return_value.replay.return_value = False
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("session", agent_context="primary")
         yield provider, store.return_value
@@ -138,6 +139,30 @@ def test_initialized_provider_refuses_a_different_caller(hermes, initialized):
     store.remember.assert_not_called()
     with pytest.raises(hermes.profile.ProfileError, match="another Hermes profile"):
         provider.initialize("beta")
+
+
+def test_sync_turn_replays_a_bounded_batch(initialized):
+    provider, store = initialized
+    store.replay.side_effect = [True, True, False]
+    provider.sync_turn("user", "assistant")
+    assert store.replay.call_count == 3
+
+    store.replay.reset_mock(side_effect=True)
+    store.replay.return_value = True
+    provider.sync_turn("user", "assistant")
+    assert store.replay.call_count == 5
+
+
+def test_sync_turn_stops_if_profile_settings_change(hermes, initialized):
+    provider, store = initialized
+
+    def rotate_token():
+        hermes.env["BRAINBRO_API_TOKEN"] = "rotated-token"
+        return True
+
+    store.replay.side_effect = rotate_token
+    provider.sync_turn("user", "assistant")
+    store.replay.assert_called_once_with()
 
 
 def test_desktop_scope_and_errors(hermes):

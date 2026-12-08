@@ -1,10 +1,14 @@
+import json
+import sqlite3
 import tempfile
 import threading
 import unittest
+from pathlib import Path
 from types import SimpleNamespace
 from uuid import uuid4
 
-from brainbro_memory.client import BrainBroError
+from brainbro_memory.client import BrainBroError, ErrorCode
+from brainbro_memory.outbox import fingerprint
 from brainbro_memory.store import MemoryStore, memory_title
 
 COLLECTION = str(uuid4())
@@ -29,7 +33,7 @@ class FakeClient:
             return {"items": self.notes}
         if name == "memory_apply":
             if self.failed:
-                raise BrainBroError("offline")
+                raise BrainBroError("offline", code=ErrorCode.CONNECTION_FAILED)
             operation = args["operation_id"]
             self.receipts.setdefault(operation, {"applied": True, "id": NOTE, "archived": True})
             return self.receipts[operation]
@@ -48,8 +52,12 @@ class StoreTests(unittest.TestCase):
         ]
 
     def test_status(self):
-        self.assertTrue(self.store.status()["ready"])
-        self.assertEqual(self.store.status()["pending"], 0)
+        status = self.store.status()
+        self.assertTrue(status["ready"])
+        self.assertTrue(status["authenticated"])
+        self.assertTrue(status["collection_verified"])
+        self.assertEqual(status["collection_id"], COLLECTION)
+        self.assertEqual(status["pending"], 0)
 
     def test_scope_and_bounded_query(self):
         self.assertEqual(self.store.search("x" * 700)[0]["id"], NOTE)
@@ -66,11 +74,39 @@ class StoreTests(unittest.TestCase):
         first = self.client.calls[0][1]["operation_id"]
         restored = MemoryStore(self.client, self.home, primary=True)
         self.assertEqual(restored.search("uv"), [])
+        status = restored.status()
+        self.assertEqual(status["last_sync_error"], "connection_failed")
+        self.assertTrue(status["last_sync_failed"])
         self.client.failed = False
-        restored.replay()
+        self.assertTrue(restored.replay())
         self.assertEqual(self.client.calls[-1][1]["operation_id"], first)
-        self.assertEqual(restored.outbox.pending(), 0)
+        status = restored.status()
+        self.assertEqual(status["pending"], 0)
+        self.assertIsNone(status["last_sync_error"])
         self.assertEqual(restored.search("uv"), [])
+
+    def test_upgrade_preserves_pending_operation_id(self):
+        previous_home = Path(self.home) / "previous"
+        directory = previous_home / "brainbro-memory"
+        directory.mkdir(parents=True, mode=0o700)
+        scope = fingerprint(self.client.settings.url + "\n" + COLLECTION)
+        path = directory / (scope + ".sqlite3")
+        operation = str(uuid4())
+        payload = {"action": "add", "target": "memory", "text": "Uses uv"}
+        db = sqlite3.connect(path)
+        with db:
+            db.execute(
+                "CREATE TABLE queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, "
+                "operation TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, unhide TEXT)"
+            )
+            db.execute("INSERT INTO queue VALUES (1, ?, ?, NULL)", (operation, json.dumps(payload)))
+        db.close()
+        path.chmod(0o600)
+
+        restored = MemoryStore(self.client, previous_home, primary=True)
+        self.assertTrue(restored.replay())
+        self.assertEqual(self.client.calls[-1][1]["operation_id"], operation)
+        self.assertEqual(restored.outbox.pending(), 0)
 
     def test_readd_clears_only_after_ack(self):
         self.store.forget("memory", "Uses uv", explicit=True)
@@ -116,6 +152,10 @@ class StoreTests(unittest.TestCase):
 
     def test_native_remove_is_immediate_while_network_is_busy(self):
         self.store.remember("memory", "Uses uv")
+        self.client.failed = True
+        self.store.replay()
+        self.client.failed = False
+        other = MemoryStore(self.client, self.home, primary=True)
         started = threading.Event()
         release = threading.Event()
         original = self.client.call
@@ -131,6 +171,8 @@ class StoreTests(unittest.TestCase):
         worker.start()
         try:
             self.assertTrue(started.wait(5))
+            self.assertFalse(other.replay())
+            self.assertEqual(other.status()["last_sync_error"], "connection_failed")
             self.store.forget("memory", "Uses uv")
             self.assertEqual(self.store.search("uv"), [])
             self.assertEqual(self.store.outbox.pending(), 2)
@@ -140,17 +182,28 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(self.store.search("uv"), [])
         self.assertEqual(self.store.outbox.pending(), 1)
+        attempts = [
+            args["operation_id"] for name, args in self.client.calls if name == "memory_apply"
+        ]
+        self.assertEqual(len(attempts), 2)
+        self.assertEqual(attempts[0], attempts[1])
 
     def test_status_unavailable_and_empty_query(self):
         original = self.client.call
 
         def unavailable(name, args):
             if name == "memory_status":
-                raise BrainBroError("offline")
+                raise BrainBroError("private detail", code=ErrorCode.CONNECTION_FAILED)
             return original(name, args)
 
         self.client.call = unavailable
-        self.assertFalse(self.store.status()["connected"])
+        status = self.store.status()
+        self.assertFalse(status["connected"])
+        self.assertFalse(status["reachable"])
+        self.assertIsNone(status["authenticated"])
+        self.assertEqual(status["collection_id"], COLLECTION)
+        self.assertGreaterEqual(status["latency_ms"], 0)
+        self.assertNotIn("private detail", json.dumps(status))
         self.assertEqual(self.store.search("   "), [])
 
     def test_reject_invalid_memory(self):

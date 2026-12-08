@@ -10,7 +10,7 @@ from contextlib import contextmanager
 from pathlib import Path
 from uuid import uuid4
 
-from .client import BrainBroError
+from .client import BrainBroError, ErrorCode
 
 
 def fingerprint(title):
@@ -21,7 +21,9 @@ def open_private(path):
     try:
         descriptor = os.open(path, os.O_CREAT | os.O_RDWR | os.O_NOFOLLOW, 0o600)
     except OSError:
-        raise BrainBroError("BrainBro state file is unavailable.") from None
+        raise BrainBroError(
+            "BrainBro state file is unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+        ) from None
     info = os.fstat(descriptor)
     if (
         not stat.S_ISREG(info.st_mode)
@@ -30,7 +32,9 @@ def open_private(path):
         or info.st_nlink != 1
     ):
         os.close(descriptor)
-        raise BrainBroError("BrainBro state file is not private.")
+        raise BrainBroError(
+            "BrainBro state file is not private.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+        )
     return descriptor
 
 
@@ -41,9 +45,14 @@ class Outbox:
             directory.mkdir(mode=0o700, exist_ok=True)
             info = directory.lstat()
         except OSError:
-            raise BrainBroError("BrainBro state directory is unavailable.") from None
+            raise BrainBroError(
+                "BrainBro state directory is unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+            ) from None
         if not stat.S_ISDIR(info.st_mode) or info.st_uid != os.getuid() or info.st_mode & 0o077:
-            raise BrainBroError("BrainBro state directory must be private and owned by this user.")
+            raise BrainBroError(
+                "BrainBro state directory must be private and owned by this user.",
+                code=ErrorCode.LOCAL_STATE_UNAVAILABLE,
+            )
         scope = fingerprint(settings.url + "\n" + settings.collection_id)
         self.path = directory / (scope + ".sqlite3")
         self.lock_path = directory / (scope + ".lock")
@@ -52,8 +61,11 @@ class Outbox:
         with self.transaction() as db:
             db.execute(
                 "CREATE TABLE IF NOT EXISTS queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, "
-                "operation TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, unhide TEXT)"
+                "operation TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, unhide TEXT, last_error TEXT)"
             )
+            # Upgrade in the same write transaction so concurrent sessions cannot race the migration.
+            if "last_error" not in {column[1] for column in db.execute("PRAGMA table_info(queue)")}:
+                db.execute("ALTER TABLE queue ADD COLUMN last_error TEXT")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS tombstone "
                 "(fingerprint TEXT PRIMARY KEY, generation INTEGER NOT NULL)"
@@ -78,7 +90,9 @@ class Outbox:
             finally:
                 db.close()
         except (sqlite3.Error, OSError):
-            raise BrainBroError("BrainBro local state unavailable.") from None
+            raise BrainBroError(
+                "BrainBro local state unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+            ) from None
 
     def enqueue(self, payload, *, hide=None, unhide=None, remote=True):
         operation = str(uuid4())
@@ -129,8 +143,13 @@ class Outbox:
             ]
 
     def pending(self):
+        return self.sync_status()[0]
+
+    def sync_status(self) -> tuple[int, str | None]:
         with self.transaction() as db:
-            return db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
+            return db.execute(
+                "SELECT COUNT(*), (SELECT last_error FROM queue ORDER BY seq LIMIT 1) FROM queue"
+            ).fetchone()
 
     def has(self, operation):
         with self.transaction() as db:
@@ -156,9 +175,20 @@ class Outbox:
             if row is None:
                 return False
             seq, operation, payload, unhide = row
-            result = send(operation, json.loads(payload))
-            if result.get("applied") is not True:
-                raise BrainBroError("BrainBro did not acknowledge the operation.")
+            try:
+                result = send(operation, json.loads(payload))
+                if result.get("applied") is not True:
+                    raise BrainBroError(
+                        "BrainBro did not acknowledge the operation.",
+                        code=ErrorCode.INVALID_RESPONSE,
+                    )
+            except BrainBroError as exc:
+                with self.transaction() as db:
+                    db.execute(
+                        "UPDATE queue SET last_error=? WHERE seq=? AND operation=?",
+                        (exc.code.value, seq, operation),
+                    )
+                raise
             with self.transaction() as db:
                 if unhide:
                     db.execute(
@@ -168,6 +198,8 @@ class Outbox:
                 db.execute("DELETE FROM queue WHERE seq=? AND operation=?", (seq, operation))
             return True
         except OSError:
-            raise BrainBroError("BrainBro replay lock is unavailable.") from None
+            raise BrainBroError(
+                "BrainBro replay lock is unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+            ) from None
         finally:
             os.close(descriptor)

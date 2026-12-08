@@ -17,11 +17,15 @@ from .profile import ProfileError, active_profile_home, profile_settings
 from .store import MemoryStore
 
 logger = logging.getLogger(__name__)
+SYNC_BATCH_SIZE = 5
 
 READ_TOOLS = [
     {
         "name": "brainbro_status",
-        "description": "Check scoped BrainBro connectivity and pending synchronization.",
+        "description": (
+            "Check BrainBro connectivity, credentials, collection access, latency, "
+            "and pending synchronization."
+        ),
         "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
     },
     {
@@ -246,8 +250,11 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def sync_turn(self, user_content, assistant_content, **kwargs):
         session = self._active_session()
-        if session is not None and session.writable:
-            session.store.replay()
+        if session is None or not session.writable:
+            return
+        for _ in range(SYNC_BATCH_SIZE):
+            if not session.store.replay() or self._active_session() is not session:
+                return
 
     def shutdown(self):
         self._registering_tools = False

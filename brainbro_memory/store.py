@@ -5,13 +5,23 @@ import logging
 import time
 from uuid import UUID
 
-from .client import BrainBroError
+from .client import BrainBroError, ErrorCode
 from .outbox import Outbox, fingerprint
 
 logger = logging.getLogger(__name__)
 MAX_MEMORY_CHARS = 4000
 MAX_RECALL_CHARS = 6000
 PROVENANCE = "\n\nSaved from a conversation in Hermes Agent."
+
+STATUS_ERRORS = {
+    ErrorCode.CONNECTION_FAILED: "Could not connect to BrainBro.",
+    ErrorCode.AUTHENTICATION_REJECTED: "BrainBro rejected the credential.",
+    ErrorCode.ACCESS_DENIED: "The BrainBro endpoint denied access.",
+    ErrorCode.SERVER_ERROR: "BrainBro returned a server error.",
+    ErrorCode.INVALID_RESPONSE: "BrainBro returned an unsupported status response.",
+    ErrorCode.TOOL_REFUSED: "BrainBro refused to verify access to the configured collection.",
+    ErrorCode.COLLECTION_MISMATCH: "BrainBro returned a different collection than configured.",
+}
 
 
 def normalize_query(query):
@@ -36,38 +46,72 @@ class MemoryStore:
         self.settings = client.settings
         self.writable = primary and self.settings.mode == "read-write"
         self.outbox = Outbox(home, self.settings)
-        self.last_sync_failed = False
+        self._local_sync_failed = False
 
     def _call(self, name, arguments):
         return self.client.call(name, {"collection_id": self.settings.collection_id, **arguments})
 
     def status(self):
-        start = time.monotonic()
+        try:
+            pending, last_error = self.outbox.sync_status()
+        except BrainBroError:
+            pending, last_error = None, None
+        if self._local_sync_failed:
+            last_error = ErrorCode.LOCAL_STATE_UNAVAILABLE.value
         local = {
             "mode": self.settings.mode,
             "writes_enabled": self.writable,
-            "pending": self.outbox.pending(),
-            "last_sync_failed": self.last_sync_failed,
+            "collection_id": self.settings.collection_id,
+            "pending": pending,
+            "local_queue_available": pending is not None,
+            "last_sync_failed": last_error is not None,
+            "last_sync_error": last_error,
         }
+        start = time.monotonic()
         try:
-            status = self._call("memory_status", {})
+            remote = self._call("memory_status", {})
+            contract = remote.get("contract")
             if (
-                status.get("contract") != 1
-                or status.get("collection_id") != self.settings.collection_id
-                or not isinstance(status.get("writable"), bool)
+                type(contract) is not int
+                or contract != 1
+                or not isinstance(remote.get("writable"), bool)
             ):
-                raise BrainBroError("Unsupported scoped memory contract.")
-        except BrainBroError:
+                raise BrainBroError(
+                    "Unsupported scoped memory contract.", code=ErrorCode.INVALID_RESPONSE
+                )
+            if remote.get("collection_id") != self.settings.collection_id:
+                raise BrainBroError("Unexpected collection ID.", code=ErrorCode.COLLECTION_MISMATCH)
+        except BrainBroError as exc:
+            # Contract v1 only refuses memory_status at the tool level after authenticating.
             return {
                 **local,
                 "connected": False,
-                "error": "Scoped credential or backend unavailable.",
+                "reachable": {
+                    ErrorCode.CONNECTION_FAILED: False,
+                    ErrorCode.REQUEST_FAILED: None,
+                }.get(exc.code, True),
+                "authenticated": {
+                    ErrorCode.AUTHENTICATION_REJECTED: False,
+                    ErrorCode.TOOL_REFUSED: True,
+                }.get(exc.code),
+                "collection_verified": False,
+                "server_writable": None,
+                "ready": False,
+                "latency_ms": round((time.monotonic() - start) * 1000),
+                "error_code": exc.code.value,
+                "http_status": exc.http_status,
+                "error": STATUS_ERRORS.get(
+                    exc.code, "BrainBro could not verify scoped memory access."
+                ),
             }
         return {
             **local,
             "connected": True,
-            "server_writable": status["writable"],
-            "ready": not self.writable or status["writable"],
+            "reachable": True,
+            "authenticated": True,
+            "collection_verified": True,
+            "server_writable": remote["writable"],
+            "ready": pending is not None and (not self.writable or remote["writable"]),
             "latency_ms": round((time.monotonic() - start) * 1000),
         }
 
@@ -105,26 +149,32 @@ class MemoryStore:
     def _send(self, operation, payload):
         result = self._call("memory_apply", {"operation_id": operation, **payload})
         if result.get("applied") is not True:
-            raise BrainBroError("Memory operation not acknowledged.")
+            raise BrainBroError(
+                "Memory operation not acknowledged.", code=ErrorCode.INVALID_RESPONSE
+            )
         if payload["action"] != "remove":
             try:
                 UUID(result["id"])
             except (KeyError, ValueError, TypeError, AttributeError):
-                raise BrainBroError("Memory operation has no verified item ID.") from None
+                raise BrainBroError(
+                    "Memory operation has no verified item ID.", code=ErrorCode.INVALID_RESPONSE
+                ) from None
         elif not isinstance(result.get("archived"), bool):
-            raise BrainBroError("Memory removal not verified.")
+            raise BrainBroError("Memory removal not verified.", code=ErrorCode.INVALID_RESPONSE)
         return result
 
-    def replay(self):
+    def replay(self) -> bool:
         if not self.writable:
-            return
+            return False
         try:
-            self.outbox.replay_one(self._send)
-        except BrainBroError:
-            self.last_sync_failed = True
+            applied = self.outbox.replay_one(self._send)
+        except BrainBroError as exc:
+            self._local_sync_failed = exc.code is ErrorCode.LOCAL_STATE_UNAVAILABLE
             logger.warning("BrainBro sync deferred; pending operations preserved.")
-        else:
-            self.last_sync_failed = False
+            return False
+        if applied:
+            self._local_sync_failed = False
+        return applied
 
     def _queue(self, action, target, text, previous=None, *, explicit=False):
         text = checked_text(text)
