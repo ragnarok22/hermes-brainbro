@@ -50,7 +50,7 @@ python-version = "3.11"
 
 [tool.ty.src]
 # Hermes supplies the package context for this directory-plugin entry point.
-exclude = ["/__init__.py"]
+include = ["brainbro_memory", "tests", ".github/scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]

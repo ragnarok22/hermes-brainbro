@@ -8,14 +8,27 @@ import {
   type ProfileRoute,
   ScrollArea,
 } from '@hermes/plugin-sdk'
-import { type FormEvent, useEffect, useLayoutEffect, useRef, useState } from 'react'
+import {
+  type FormEvent,
+  useEffect,
+  useLayoutEffect,
+  useRef,
+  useState,
+} from 'react'
 
 type Note = { id: string; title: string; body: string }
-type SearchResult = { success: true; items: Note[] } | { success: false; error: string }
+type SearchResult =
+  | { success: true; items: Note[] }
+  | { success: false; error: string }
 type Roster = { routes: ProfileRoute[] } | { error: string }
 
 function routeKey(route: ProfileRoute) {
-  return JSON.stringify([route.connectionId, route.profile, route.targetProfile, route.mode])
+  return JSON.stringify([
+    route.connectionId,
+    route.profile,
+    route.targetProfile,
+    route.mode,
+  ])
 }
 
 export function App({ ctx }: { ctx: PluginContext }) {
@@ -34,9 +47,12 @@ export function App({ ctx }: { ctx: PluginContext }) {
             <Codicon name="notebook" size={16} />
             BrainBro · Read only
           </div>
-          <h1 className="text-3xl font-semibold tracking-tight">Memory search</h1>
+          <h1 className="text-3xl font-semibold tracking-tight">
+            Memory search
+          </h1>
           <p className="mt-2 text-sm text-muted-foreground">
-            Find saved notes in the BrainBro collection connected to a Hermes agent.
+            Find saved notes in the BrainBro collection connected to a Hermes
+            agent.
           </p>
         </header>
         <AgentSearch key={epoch} epoch={epoch} />
@@ -57,12 +73,19 @@ function AgentSearch({ epoch }: { epoch: number }) {
     host.profileRoutes().then(
       (items) => {
         if (current && gatewayActivationEpoch() === epoch) {
-          setRoster({ routes: [...new Map(items.map((item) => [routeKey(item), item])).values()] })
+          setRoster({
+            routes: [
+              ...new Map(items.map((item) => [routeKey(item), item])).values(),
+            ],
+          })
         }
       },
       () => {
         if (current && gatewayActivationEpoch() === epoch) {
-          setRoster({ error: 'Could not load Hermes agents. Check the connection and try again.' })
+          setRoster({
+            error:
+              'Could not load Hermes agents. Check the connection and try again.',
+          })
         }
       },
     )
@@ -91,12 +114,18 @@ function AgentSearch({ epoch }: { epoch: number }) {
             <option value="">Select an agent</option>
             {routes.map((item) => (
               <option key={routeKey(item)} value={routeKey(item)}>
-                {item.profile} · {item.mode === 'local' ? 'Local' : item.connectionId}
+                {item.profile} ·{' '}
+                {item.mode === 'local' ? 'Local' : item.connectionId}
               </option>
             ))}
           </select>
         </label>
-        <Button type="button" variant="outline" disabled={!roster} onClick={reload}>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={!roster}
+          onClick={reload}
+        >
           Reload agents
         </Button>
       </div>
@@ -134,9 +163,14 @@ function Search({ route, epoch }: { route: ProfileRoute; epoch: number }) {
     try {
       const routes = await host.profileRoutes()
       if (!current()) return
-      const registered = routes.find((item) => routeKey(item) === routeKey(route))
+      const registered = routes.find(
+        (item) => routeKey(item) === routeKey(route),
+      )
       if (!registered) {
-        setResult({ success: false, error: 'This agent route changed. Reload agents and try again.' })
+        setResult({
+          success: false,
+          error: 'This agent route changed. Reload agents and try again.',
+        })
         return
       }
       const response = await host.requestProfile<SearchResult>(
@@ -151,7 +185,8 @@ function Search({ route, epoch }: { route: ProfileRoute; epoch: number }) {
       if (current()) {
         setResult({
           success: false,
-          error: 'Could not reach BrainBro. Check that the plugin is enabled on this agent.',
+          error:
+            'Could not reach BrainBro. Check that the plugin is enabled on this agent.',
         })
       }
     } finally {
@@ -173,22 +208,38 @@ function Search({ route, epoch }: { route: ProfileRoute; epoch: number }) {
             onChange={(event) => setQuery(event.target.value)}
           />
         </label>
-        <Button type="submit" disabled={pending || !query.trim()} loading={pending}>
+        <Button
+          type="submit"
+          disabled={pending || !query.trim()}
+          loading={pending}
+        >
           Search
         </Button>
       </form>
       {pending ? <p role="status">Searching the collection…</p> : null}
       {result?.success === false ? <p role="alert">{result.error}</p> : null}
       {result?.success ? (
-        <section aria-label="Search results" className="border-t border-border pt-4">
-          <p role="status" className="mb-3 text-xs font-semibold uppercase tracking-widest">
-            {result.items.length ? `Matches · ${result.items.length}` : 'No matching notes'}
+        <section
+          aria-label="Search results"
+          className="border-t border-border pt-4"
+        >
+          <p
+            role="status"
+            className="mb-3 text-xs font-semibold uppercase tracking-widest"
+          >
+            {result.items.length
+              ? `Matches · ${result.items.length}`
+              : 'No matching notes'}
           </p>
           <ul className="divide-y divide-border">
             {result.items.map((note) => (
               <li key={note.id} className="break-words py-4">
-                <h2 className="font-semibold">{note.title || 'Untitled note'}</h2>
-                <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">{note.body}</p>
+                <h2 className="font-semibold">
+                  {note.title || 'Untitled note'}
+                </h2>
+                <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">
+                  {note.body}
+                </p>
               </li>
             ))}
           </ul>

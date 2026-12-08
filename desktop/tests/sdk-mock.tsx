@@ -7,7 +7,9 @@ export const Button = ({
   variant,
   loading,
   ...props
-}: ComponentProps<'button'> & { variant?: string; loading?: boolean }) => <button {...props} />
+}: ComponentProps<'button'> & { variant?: string; loading?: boolean }) => (
+  <button {...props} />
+)
 export const Input = (props: ComponentProps<'input'>) => <input {...props} />
 export const ScrollArea = (props: ComponentProps<'div'>) => <div {...props} />
 export const Codicon = () => null

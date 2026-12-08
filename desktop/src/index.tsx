@@ -13,8 +13,17 @@ export default {
   defaultEnabled: false,
   register(ctx: PluginContext) {
     ctx.registerMany([
-      { id: 'page', area: ROUTES_AREA, data: { path }, render: () => <App ctx={ctx} /> },
-      { id: 'nav', area: SIDEBAR_NAV_AREA, data: { path, label: 'BrainBro', codicon: 'notebook' } },
+      {
+        id: 'page',
+        area: ROUTES_AREA,
+        data: { path },
+        render: () => <App ctx={ctx} />,
+      },
+      {
+        id: 'nav',
+        area: SIDEBAR_NAV_AREA,
+        data: { path, label: 'BrainBro', codicon: 'notebook' },
+      },
     ])
   },
 }

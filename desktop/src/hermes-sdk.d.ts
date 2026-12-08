@@ -39,5 +39,9 @@ declare module '@hermes/plugin-sdk' {
   >
   export const Input: ComponentType<ComponentProps<'input'>>
   export const ScrollArea: ComponentType<ComponentProps<'div'>>
-  export const Codicon: ComponentType<{ name: string; size?: string | number; className?: string }>
+  export const Codicon: ComponentType<{
+    name: string
+    size?: string | number
+    className?: string
+  }>
 }
