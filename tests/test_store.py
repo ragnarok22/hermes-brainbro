@@ -141,7 +141,6 @@ class StoreTests(unittest.TestCase):
         self.assertEqual(self.store.search("uv"), [])
         self.assertEqual(self.store.outbox.pending(), 1)
 
-
     def test_status_unavailable_and_empty_query(self):
         original = self.client.call
 
