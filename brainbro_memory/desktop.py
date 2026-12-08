@@ -31,7 +31,8 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
         return {"success": False, "error": "Configure BrainBro in this profile's .env."}
 
     try:
-        return {"success": True, "items": MemoryStore(BrainBroClient(settings)).search(query)}
+        store = MemoryStore(BrainBroClient(settings), home, primary=False)
+        return {"success": True, "items": store.search(query)}
     except BrainBroError:
         return {
             "success": False,

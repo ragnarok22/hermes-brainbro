@@ -20,6 +20,11 @@ logger = logging.getLogger(__name__)
 
 TOOLS = [
     {
+        "name": "brainbro_status",
+        "description": "Check scoped BrainBro connectivity and pending synchronization.",
+        "parameters": {"type": "object", "properties": {}, "additionalProperties": False},
+    },
+    {
         "name": "brainbro_search",
         "description": "Search relevant notes in the configured BrainBro memory collection.",
         "parameters": {
@@ -64,7 +69,9 @@ class _Session:
     home: Path
     store: MemoryStore
     writable: bool
+    primary: bool
     last_count: int = 0
+    recall_disabled: bool = False
 
 
 class BrainBroMemoryProvider(MemoryProvider):
@@ -89,12 +96,16 @@ class BrainBroMemoryProvider(MemoryProvider):
         home = active_profile_home()
         if self._session is not None and self._session.home != home:
             raise ProfileError("BrainBro provider already belongs to another Hermes profile.")
+        if kwargs.get("hermes_home") and Path(kwargs["hermes_home"]).resolve() != home:
+            raise ProfileError("Hermes profile identity mismatch.")
         self._session = None
         settings = profile_settings(home)
+        primary = kwargs.get("agent_context") == "primary"
         self._session = _Session(
             home,
-            MemoryStore(BrainBroClient(settings)),
-            kwargs.get("agent_context", "primary") == "primary",
+            MemoryStore(BrainBroClient(settings), home, primary=primary),
+            writable=primary and settings.mode == "read-write",
+            primary=primary,
         )
 
     def _active_session(self) -> _Session | None:
@@ -125,7 +136,7 @@ class BrainBroMemoryProvider(MemoryProvider):
         if session is None:
             return ""
         session.last_count = 0
-        if is_trivial_prompt(query):
+        if session.recall_disabled or is_trivial_prompt(query):
             return ""
         try:
             notes = session.store.search(query)
@@ -142,7 +153,7 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def recall_status(self):
         session = self._active_session()
-        if session is not None and session.last_count:
+        if session is not None and not session.recall_disabled and session.last_count:
             return RecallStatus(provider_label="BrainBro", count=session.last_count)
         return None
 
@@ -155,7 +166,16 @@ class BrainBroMemoryProvider(MemoryProvider):
         if session is None:
             return json.dumps({"error": "BrainBro is unavailable in this Hermes profile."})
         try:
+            if tool_name == "brainbro_status":
+                status = session.store.status()
+                if session.recall_disabled:
+                    status.update(ready=False, recall_disabled=True)
+                return json.dumps(status)
             if tool_name == "brainbro_search":
+                if session.recall_disabled:
+                    return json.dumps(
+                        {"error": "External recall is disabled; local state needs review."}
+                    )
                 query = args.get("query")
                 if not isinstance(query, str) or not query.strip():
                     return json.dumps({"error": "A non-empty query is required."})
@@ -163,15 +183,17 @@ class BrainBroMemoryProvider(MemoryProvider):
             if tool_name not in {"brainbro_remember", "brainbro_forget"}:
                 return json.dumps({"error": "Unknown BrainBro tool."})
             if not session.writable:
-                return json.dumps({"error": "BrainBro writes require a primary agent."})
+                return json.dumps(
+                    {"error": "BrainBro writes require read-write mode and a primary agent."}
+                )
             text = args.get("text")
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
                 return json.dumps({"error": "Memory must contain 1–4000 characters."})
             if tool_name == "brainbro_remember":
-                item_id = session.store.remember("memory", text)
-                return json.dumps({"success": True, "id": item_id})
-            archived = session.store.forget("memory", text)
-            return json.dumps({"success": archived, "archived": archived, "deleted": False})
+                result = session.store.remember("memory", text, explicit=True)
+                return json.dumps(result)
+            result = session.store.forget("memory", text, explicit=True)
+            return json.dumps({**result, "deleted": False})
         except BrainBroError:
             logger.warning("BrainBro tool failed.")
             return json.dumps(
@@ -180,7 +202,7 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def on_memory_write(self, action, target, content, metadata=None):
         session = self._active_session()
-        if session is None or not session.writable or target not in {"memory", "user"}:
+        if session is None or not session.primary or target not in {"memory", "user"}:
             return
         try:
             if action == "add":
@@ -191,6 +213,7 @@ class BrainBroMemoryProvider(MemoryProvider):
                     logger.warning(
                         "Skipping BrainBro mutation without authoritative previous content."
                     )
+                    session.recall_disabled = True
                     return
                 if action == "replace":
                     session.store.replace(target, previous, content)
@@ -198,8 +221,14 @@ class BrainBroMemoryProvider(MemoryProvider):
                     session.store.forget(target, previous)
         except BrainBroError:
             logger.warning(
-                "BrainBro memory mirror failed; the native memory remains authoritative."
+                "BrainBro local queue unavailable; external recall disabled for this session."
             )
+            session.recall_disabled = True
+
+    def sync_turn(self, user_content, assistant_content, **kwargs):
+        session = self._active_session()
+        if session is not None and session.writable:
+            session.store.replay()
 
     def shutdown(self):
         self._session = None

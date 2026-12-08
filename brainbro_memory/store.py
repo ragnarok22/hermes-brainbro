@@ -1,191 +1,163 @@
-"""Collection-scoped memory operations using existing BrainBro MCP tools."""
+"""Scoped BrainBro contract; native Hermes memory remains authoritative."""
 
 import hashlib
-import threading
-from collections import OrderedDict
+import logging
+import time
 from uuid import UUID
 
 from .client import BrainBroError
+from .outbox import Outbox, fingerprint
 
+logger = logging.getLogger(__name__)
 MAX_MEMORY_CHARS = 4000
 MAX_RECALL_CHARS = 6000
-SEARCH_LIMIT = 50
 PROVENANCE = "\n\nSaved from a conversation in Hermes Agent."
-PREFIX = "Hermes memory"
 
 
 def normalize_query(query):
     return " ".join(query.split())[:500]
 
 
-def memory_body(text):
-    return text.strip() + PROVENANCE
-
-
 def memory_title(target, text):
     digest = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:16]
     snippet = " ".join(text.split())[:75]
-    return f"{PREFIX} ({target}, {digest}): {snippet}"
+    return f"Hermes memory ({target}, {digest}): {snippet}"
 
 
-def valid_id(value):
-    try:
-        return str(UUID(value))
-    except (AttributeError, ValueError, TypeError):
-        return None
+def checked_text(text):
+    if not isinstance(text, str) or not 1 <= len(text.strip()) <= MAX_MEMORY_CHARS:
+        raise BrainBroError("Memory must contain 1–4000 characters.")
+    return text.strip()
 
 
 class MemoryStore:
-    def __init__(self, client):
+    def __init__(self, client, home, *, primary):
         self.client = client
         self.settings = client.settings
-        self._write_lock = threading.Lock()
-        self._recent = OrderedDict()
+        self.writable = primary and self.settings.mode == "read-write"
+        self.outbox = Outbox(home, self.settings)
+        self.last_sync_failed = False
 
-    def _allowed(self, item):
-        return (
-            isinstance(item, dict)
-            and item.get("kind") == "note"
-            and item.get("status") != "archived"
-            and valid_id(item.get("id")) is not None
-            and isinstance(item.get("collections"), list)
-            and any(
-                isinstance(collection, dict) and collection.get("id") == self.settings.collection_id
-                for collection in item.get("collections", [])
-            )
-        )
+    def _call(self, name, arguments):
+        return self.client.call(name, {"collection_id": self.settings.collection_id, **arguments})
 
-    def _candidates(self, query):
+    def status(self):
+        start = time.monotonic()
+        local = {
+            "mode": self.settings.mode,
+            "writes_enabled": self.writable,
+            "pending": self.outbox.pending(),
+            "last_sync_failed": self.last_sync_failed,
+        }
+        try:
+            status = self._call("memory_status", {})
+            if (
+                status.get("contract") != 1
+                or status.get("collection_id") != self.settings.collection_id
+                or not isinstance(status.get("writable"), bool)
+            ):
+                raise BrainBroError("Unsupported scoped memory contract.")
+        except BrainBroError:
+            return {
+                **local,
+                "connected": False,
+                "error": "Scoped credential or backend unavailable.",
+            }
+        return {
+            **local,
+            "connected": True,
+            "server_writable": status["writable"],
+            "ready": not self.writable or status["writable"],
+            "latency_ms": round((time.monotonic() - start) * 1000),
+        }
+
+    def search(self, query):
         query = normalize_query(query)
         if not query:
             return []
-        result = self.client.call("search_items", {"query": query, "limit": SEARCH_LIMIT})
-        return [item for item in result.get("items", []) if self._allowed(item)]
-
-    def search(self, query):
-        candidates = self._candidates(query)[: self.settings.limit]
-        if not candidates:
-            return []
-        result = self.client.call("get_items", {"ids": [item["id"] for item in candidates]})
-        output = []
+        result = self._call("memory_search", {"query": query, "limit": self.settings.limit})
+        items = result.get("items")
+        if not isinstance(items, list) or len(items) > self.settings.limit:
+            raise BrainBroError("Invalid scoped search response.")
+        notes = []
+        for item in items:
+            if not isinstance(item, dict):
+                raise BrainBroError("Invalid scoped note.")
+            try:
+                item_id = str(UUID(item["id"]))
+                title, body = item["title"], item["body"]
+                if not isinstance(title, str) or not isinstance(body, str):
+                    raise ValueError
+            except (KeyError, TypeError, ValueError, AttributeError):
+                raise BrainBroError("Invalid scoped note.") from None
+            notes.append({"id": item_id, "title": title, "body": body})
         remaining = MAX_RECALL_CHARS
-        for item in result.get("items", []):
-            if not self._allowed(item):
-                continue
-            title = str(item.get("title") or "")[:200]
-            body = str(item.get("body") or "")[: min(2000, max(0, remaining - len(title)))]
+        output = []
+        for note in self.outbox.filter_visible(notes):
+            title = note["title"][:200]
+            body = note["body"][: min(2000, max(0, remaining - len(title)))]
             remaining -= len(title) + len(body)
-            output.append({"id": item["id"], "title": title, "body": body})
+            output.append({"id": note["id"], "title": title, "body": body})
             if remaining <= 200:
                 break
         return output
 
-    def _find(self, target, text):
-        title = memory_title(target, text)
-        body = memory_body(text)
-        cached = self._recent.get(title)
-        if cached:
-            # get_items reports missing IDs explicitly. Unlike get_item, it lets
-            # us distinguish a deleted note from a permission or transport error.
-            result = self.client.call("get_items", {"ids": [cached]})
-            items = result.get("items")
-            missing = result.get("missing")
-            if not isinstance(items, list) or not isinstance(missing, list):
-                raise BrainBroError("Invalid BrainBro cached-note response.")
-            if missing == [cached] and not items:
-                self._recent.pop(title, None)
-            elif (
-                not missing
-                and len(items) == 1
-                and isinstance(items[0], dict)
-                and items[0].get("id") == cached
-            ):
-                if self._matches(items[0], title, body):
-                    return items[0]
-                self._recent.pop(title, None)
-            else:
-                raise BrainBroError("Invalid BrainBro cached-note response.")
-        candidates = [item for item in self._candidates(title) if item.get("title") == title]
-        if not candidates:
-            return None
-        result = self.client.call("get_items", {"ids": [item["id"] for item in candidates]})
-        matches = [item for item in result.get("items", []) if self._matches(item, title, body)]
-        if len(matches) > 1:
-            raise BrainBroError("Ambiguous BrainBro memory; resolve duplicates in the app.")
-        return matches[0] if matches else None
+    def _send(self, operation, payload):
+        result = self._call("memory_apply", {"operation_id": operation, **payload})
+        if result.get("applied") is not True:
+            raise BrainBroError("Memory operation not acknowledged.")
+        if payload["action"] != "remove":
+            try:
+                UUID(result["id"])
+            except (KeyError, ValueError, TypeError, AttributeError):
+                raise BrainBroError("Memory operation has no verified item ID.") from None
+        elif not isinstance(result.get("archived"), bool):
+            raise BrainBroError("Memory removal not verified.")
+        return result
 
-    def _matches(self, item, title, body):
-        return (
-            self._allowed(item)
-            and not item.get("published_at")
-            and item.get("title") == title
-            and item.get("body") == body
-        )
+    def replay(self):
+        if not self.writable:
+            return
+        try:
+            self.outbox.replay_one(self._send)
+        except BrainBroError:
+            self.last_sync_failed = True
+            logger.warning("BrainBro sync deferred; pending operations preserved.")
+        else:
+            self.last_sync_failed = False
 
-    def _cache(self, title, item):
-        self._recent[title] = item["id"]
-        self._recent.move_to_end(title)
-        if len(self._recent) > 256:
-            self._recent.popitem(last=False)
+    def _queue(self, action, target, text, previous=None, *, explicit=False):
+        text = checked_text(text)
+        if target not in {"user", "memory"}:
+            raise BrainBroError("Unknown memory target.")
+        if explicit and not self.writable:
+            raise BrainBroError("BrainBro is in recall-only mode.")
+        payload = {"action": action, "target": target, "text": text}
+        hide = None
+        if action == "remove":
+            hide = fingerprint(memory_title(target, text))
+        elif action == "replace":
+            previous = checked_text(previous)
+            payload["previous"] = previous
+            hide = fingerprint(memory_title(target, previous))
+        if not self.writable and hide is None:
+            return {"queued": False, "synced": False}
+        unhide = fingerprint(memory_title(target, text)) if action != "remove" else None
+        operation = self.outbox.enqueue(payload, hide=hide, unhide=unhide, remote=self.writable)
+        if explicit:
+            self.replay()
+        pending = self.writable and self.outbox.has(operation)
+        return {
+            "queued": pending,
+            "synced": self.writable and not pending,
+            "locally_suppressed": hide is not None,
+        }
 
-    def remember(self, target, text):
-        text = text.strip()
-        if not text or len(text) > MAX_MEMORY_CHARS:
-            raise BrainBroError("Memory must contain 1–4000 characters.")
-        with self._write_lock:
-            existing = self._find(target, text)
-            if existing:
-                return existing["id"]
-            title = memory_title(target, text)
-            item = self.client.call(
-                "capture",
-                {
-                    "kind": "note",
-                    "title": title,
-                    "text": memory_body(text),
-                    "collection_id": self.settings.collection_id,
-                },
-            )
-            if not self._matches(item, title, memory_body(text)):
-                raise BrainBroError("BrainBro capture could not be verified.")
-            self._cache(title, item)
-            return item["id"]
+    def remember(self, target, text, *, explicit=False):
+        return self._queue("add", target, text, explicit=explicit)
 
     def replace(self, target, previous, text):
-        if not text.strip() or len(text.strip()) > MAX_MEMORY_CHARS:
-            raise BrainBroError("Memory must contain 1–4000 characters.")
-        with self._write_lock:
-            item = self._find(target, previous)
-            if not item or not item.get("version"):
-                raise BrainBroError("Previous memory could not be verified.")
-            title = memory_title(target, text)
-            updated = self.client.call(
-                "edit_note",
-                {
-                    "id": item["id"],
-                    "version": item["version"],
-                    "title": title,
-                    "body": memory_body(text),
-                },
-            )
-            if not self._matches(updated, title, memory_body(text)):
-                raise BrainBroError("BrainBro edit could not be verified.")
-            self._recent.pop(memory_title(target, previous), None)
-            self._cache(title, updated)
+        return self._queue("replace", target, text, previous)
 
-    def forget(self, target, text):
-        with self._write_lock:
-            item = self._find(target, text)
-            if not item:
-                return False
-            # Archive is not deletion; archived notes never enter recall.
-            result = self.client.call("archive", {"item_ids": [item["id"]]})
-            if not any(
-                isinstance(note, dict)
-                and note.get("id") == item["id"]
-                and note.get("status") == "archived"
-                for note in result.get("items", [])
-            ):
-                raise BrainBroError("BrainBro archive could not be verified.")
-            self._recent.pop(memory_title(target, text), None)
-            return True
+    def forget(self, target, text, *, explicit=False):
+        return self._queue("remove", target, text, explicit=explicit)

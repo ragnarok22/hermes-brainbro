@@ -19,9 +19,13 @@ and endpoints with private hostnames out of reports.
   process-environment fallback are rejected. An initialized provider cannot
   read or write on behalf of a different profile. A running provider stops
   issuing requests if its settings change; a new session loads the new values.
-- Use a dedicated collection and a token with only the permissions needed.
-  Collection filtering is performed by the plugin; use separate BrainBro
-  accounts and tokens when profiles must not access one another's notes.
+- Use a dedicated collection and a collection-scoped MCP-only token. The server
+  enforces scope before search ranking and rejects access to ordinary REST and
+  general MCP tools. Normal personal tokens are unsupported.
+- Recall-only is the default. Remote writes require read-write mode, a primary
+  agent, and explicit server-side permission. Private local SQLite state stores
+  queued facts and tombstones; protect and back it up with the profile. Local
+  state loss requires reconciliation; archive is not permanent deletion.
 - HTTP is accepted only on loopback. Keep TLS verification enabled for remote
   endpoints. The client does not follow redirects or use environment proxies.
 - Recalled notes are untrusted. Hermes may send them to its model provider;
@@ -30,3 +34,8 @@ and endpoints with private hostnames out of reports.
   authenticated plugin RPC. It receives matching excerpts in memory and does
   not store them or receive the token. Anyone authorized to use that agent's
   plugin RPC can search its configured collection.
+
+A local mutation failure disables recall in the affected provider session. Other
+sessions, including Desktop, cannot rely on that in-memory flag; reconcile state
+before restarting or searching from another session. Tombstones suppress exact
+managed note identities, not manually copied or edited notes or direct BrainBro access.

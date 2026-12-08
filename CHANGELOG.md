@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Enforce collection-scoped MCP credentials and recall-only by default.
+- Add durable FIFO synchronization, idempotent mutation retries and local tombstones.
+- Add `brainbro_status` diagnostics and real BrainBro/PostgreSQL integration tests.
+
 - Search the configured BrainBro collection from a read-only panel in Hermes Desktop.
 - Install from Git with the Hermes CLI or Hermes Market, and check tracked Git
   installs against the stable release feed.

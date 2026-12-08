@@ -5,9 +5,9 @@ A standalone memory provider for [Hermes Agent](https://github.com/NousResearch/
 ## What it does
 
 - Recalls relevant BrainBro notes automatically before non-trivial turns.
-- Mirrors successful native Hermes memory additions, replacements and removals.
+- In opt-in read-write mode, durably mirrors successful native Hermes memory additions, replacements and removals.
 - Exposes explicit search, remember and archive tools.
-- Uses BrainBro's existing stateless MCP HTTP endpoint, without a runtime Python dependency.
+- Uses BrainBro's collection-scoped MCP HTTP contract, without a runtime Python dependency.
 - Binds credentials and collection to each Hermes profile; fails open on remote outages.
 - Adds a read-only memory search panel in Hermes Desktop.
 
@@ -42,9 +42,7 @@ discovery, the wheel also declares a Hermes memory-provider entry point.
 
 ## Set up a profile
 
-In BrainBro, create a dedicated collection and a personal token with read,
-capture and edit permissions. Obtain the collection UUID (for example, using the
-MCP `list_collections` tool). No publishing permission is needed.
+Requires the collection-scoped MCP contract v1 ([BrainBro backend PR #1](https://github.com/ragnarok22/brainbro/pull/1)). Create a disposable dedicated collection. A server administrator issues its credential with `python manage.py issue_memory_token USERNAME COLLECTION_UUID` (read-only by default; add `--write` only for explicitly authorized write tests). Normal personal tokens are unsupported. The provider uses POSIX file locking (Linux/macOS).
 
 Enter these values when selecting `brainbro` in `hermes memory setup`, or put
 them in the active profile's own `.env` (typically `~/.hermes/.env` or
@@ -52,7 +50,8 @@ them in the active profile's own `.env` (typically `~/.hermes/.env` or
 
 ```dotenv
 BRAINBRO_MCP_URL=https://brainbro.example.com/api/mcp
-BRAINBRO_API_TOKEN=your-personal-token
+BRAINBRO_API_TOKEN=your-collection-scoped-token
+BRAINBRO_MODE=recall-only
 BRAINBRO_COLLECTION_ID=00000000-0000-0000-0000-000000000000
 BRAINBRO_TIMEOUT=3
 BRAINBRO_RECALL_LIMIT=5
@@ -67,7 +66,7 @@ memory:
 
 Start a new session or restart the gateway after setup or credential changes.
 Each profile needs its own literal settings. Shell exports are ignored, and
-symlinked `.env` files, template references and shared overrides are rejected.
+symlinked `.env` files, template references and shared overrides are rejected. Ask the agent to run `brainbro_status` to verify the remote contract, collection permission and pending writes. Do not enable `read-write` until the read-only smoke test passes.
 
 ## Hermes Desktop
 
@@ -106,15 +105,16 @@ feed, after verifying the URL. An unpinned initial install tracks the default
 branch. Reinstall the reviewed revision in Market on the Desktop machine when
 the Desktop half is installed separately.
 
-## Design and limitations
+## Behavior
 
-BrainBro currently searches all notes owned by the token. The adapter filters by the configured collection both before and after loading full notes. This is an application-level filter, **not an authorization boundary**. Use distinct BrainBro accounts/tokens for mutually untrusted profiles. Search results outside the collection can crowd out results until server-side filtering is available.
+- `brainbro_search`: bounded collection-filtered search. Archived notes are excluded on the server.
+- `brainbro_status`: read-only diagnostic, no secrets or note bodies.
+- `brainbro_remember`, `brainbro_forget`: primary-agent, read-write operations. An accepted local queue entry is not a successful remote write. Forget archives an exact generated fact; it does not delete history.
+- Native add/replace/remove operations are queued; the provider replays one pending mutation after each completed primary turn. A lost response is safe to retry with the same operation ID. The queue lives in `brainbro-memory/` under the profile home and is separated by endpoint and collection. In recall-only, native remove/replace still suppress old exact generated notes locally, without remote mutation.
+- If a permanent conflict stalls the FIFO, inspect the server and pending count; do not delete the state database to clear an error. It contains pending text and tombstones. A user may explicitly re-add a fact in read-write mode; the tombstone clears only after acknowledged remote mutation, never before a later queued remove.
+- Each profile must explicitly own its URL, collection and token. Shared, interpolated or ambient credentials are refused. Use distinct collections for agents with different data access. No automatic publication or full transcript upload.
 
-Only private notes written by this plugin with an exact matching title and body are edited or archived. Edits use the BrainBro version from a fresh read. Archive is not permanent deletion; BrainBro retains history, and its global search still finds archived items. The provider excludes archived notes from recall. Permanent removal must be done in BrainBro.
-
-Deduplication is best effort: the provider searches for an exact existing note and caches recent successful writes. Indexing delays, concurrent processes and uncertain network failures can still produce duplicates. No automatic retries are performed for mutations. Failed mirrors are logged without sensitive content, but are not replayed; native Hermes memory remains authoritative.
-
-The endpoint uses TLS, except HTTP on loopback. Redirects and implicit HTTP proxies are disabled. Tokens remain in the profile's secret configuration and are not included in logs. Remote notes are treated as untrusted data. Only primary agents can write. See [SECURITY.md](SECURITY.md) for profile isolation and reporting.
+Before rollback, disable the external provider and retain the private state and backup. Revoking the scoped token prevents further remote use. Do not delete an outbox containing unacknowledged operations.
 
 ## Development
 
@@ -133,7 +133,7 @@ To apply formatting locally, run `uv run ruff format .`.
 
 CI verifies Python 3.11–3.14, audits locked dependencies, and runs the
 Git installers, memory loader and Desktop RPC with real Hermes 0.23.6 using
-disposable profiles and a simulated BrainBro endpoint.
+disposable profiles and a simulated BrainBro endpoint. CI also exercises the actual companion BrainBro backend and PostgreSQL through loopback HTTP.
 
 Desktop development requires Node.js 24.15+:
 

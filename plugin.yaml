@@ -14,6 +14,7 @@ homepage: https://github.com/ragnarok22/hermes-brainbro
 update_url: https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml
 tags: [brainbro, memory, notes]
 provides_tools:
+  - brainbro_status
   - brainbro_search
   - brainbro_remember
   - brainbro_forget
@@ -22,5 +23,6 @@ requires_env:
   - BRAINBRO_API_TOKEN
   - BRAINBRO_COLLECTION_ID
 optional_env:
+  - BRAINBRO_MODE
   - BRAINBRO_TIMEOUT
   - BRAINBRO_RECALL_LIMIT

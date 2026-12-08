@@ -61,7 +61,8 @@ def fake_brainbro():
                 result = {"protocolVersion": "2025-11-25"}
             else:
                 assert method == "tools/call"
-                assert request["params"]["name"] in {"search_items", "get_items"}
+                assert request["params"]["name"] == "memory_search"
+                assert request["params"]["arguments"]["collection_id"] == COLLECTIONS[profile]
                 note = {
                     "id": "00000000-0000-0000-0000-000000000003",
                     "kind": "note",
@@ -137,6 +138,7 @@ def verify_profiles(home: Path, requests: list) -> None:
                 provider = load_provider("brainbro")
                 assert provider and provider.name == "brainbro" and provider.is_available()
                 assert {tool["name"] for tool in provider.get_tool_schemas()} == {
+                    "brainbro_status",
                     "brainbro_search",
                     "brainbro_remember",
                     "brainbro_forget",
