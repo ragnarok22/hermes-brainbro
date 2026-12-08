@@ -62,11 +62,13 @@ def test_real_http_contract(live_server, user, tmp_path):
     restored.replace("memory", "Synthetic distinctive fact", "Synthetic replacement fact")
     assert all("distinctive" not in item["body"] for item in restored.search("distinctive"))
     restored.replay()
-    assert restored.search("replacement")[0]["body"].startswith("Synthetic replacement fact")
+    replacement = restored.search("replacement")[0]
+    assert replacement["body"].startswith("Synthetic replacement fact")
     restored.forget("memory", "Synthetic replacement fact")
     assert restored.search("replacement") == []
     restored.replay()
-    assert Item.objects.get(collections=collection).status == Item.Status.ARCHIVED
+    assert Item.objects.get(pk=replacement["id"]).status == Item.Status.ARCHIVED
+    assert not Item.objects.filter(collections=collection).exists()
 
     reader = credential(user, collection)
     read_settings = Settings(
