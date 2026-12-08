@@ -1,0 +1,62 @@
+name: Release
+
+on:
+  push:
+    tags: ['v*']
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: stable-release
+  cancel-in-progress: false
+
+jobs:
+  checks:
+    if: github.ref_type == 'tag'
+    uses: ./.github/workflows/ci.yml
+
+  publish:
+    needs: checks
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          fetch-depth: 0
+          persist-credentials: false
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv sync --locked --python 3.14
+      - name: Verify tag, build distributions, and generate release metadata
+        run: |
+          sha=$(git rev-parse HEAD)
+          test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$sha"
+          git merge-base --is-ancestor "$sha" origin/main
+          uv run --no-sync python .github/scripts/release_metadata.py --tag "$GITHUB_REF_NAME" --sha "$sha" --output "$RUNNER_TEMP/release"
+          uv build --no-build-isolation --out-dir "$RUNNER_TEMP/release"
+      - name: Publish release and update feed
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          tag="$GITHUB_REF_NAME"
+          releases=$(gh api "repos/$GITHUB_REPOSITORY/releases?per_page=100" --paginate --jq '.[] | select(.draft == false and .prerelease == false) | .tag_name')
+          uv run --no-sync python - "$tag" "$releases" <<'PY'
+          import re
+          import sys
+
+          def version(tag):
+              return tuple(map(int, tag[1:].split(".")))
+
+          target, published = sys.argv[1:]
+          if any(
+              version(tag) >= version(target)
+              for tag in published.splitlines()
+              if re.fullmatch(r"v[0-9]+\.[0-9]+\.[0-9]+", tag)
+          ):
+              raise SystemExit("The stable release already exists or is older than a published release.")
+          PY
+          gh release create "$tag" --repo "$GITHUB_REPOSITORY" --verify-tag --draft --title "$tag" --notes-file "$RUNNER_TEMP/release/release-notes.md" \
+            "$RUNNER_TEMP/release/latest.yml" "$RUNNER_TEMP"/release/*.whl "$RUNNER_TEMP"/release/*.tar.gz
+          gh release edit "$tag" --repo "$GITHUB_REPOSITORY" --draft=false --latest

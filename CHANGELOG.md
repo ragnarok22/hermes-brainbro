@@ -1,0 +1,17 @@
+# Changelog
+
+## Unreleased
+
+- Search the configured BrainBro collection from a read-only panel in Hermes Desktop.
+- Install from Git with the Hermes CLI or Hermes Market, and check tracked Git
+  installs against the stable release feed.
+- Keep BrainBro settings in each profile's own `.env`; missing or shared
+  credentials no longer fall back to the launch environment.
+
+## 0.1.0
+
+- Added the BrainBro memory provider for Hermes: recall relevant notes before
+  turns, mirror successful native memory changes, and search, save or archive
+  notes explicitly.
+- Limit recall and mutations to the configured collection and keep native
+  Hermes memory available during BrainBro outages.
