@@ -105,7 +105,7 @@ jobs:
         with:
           repository: ragnarok22/brainbro
           # Companion PR #1; update only to an explicitly reviewed commit.
-          ref: ed19a4971e795f3ddc06a7b8c8094953f9e62b2f
+          ref: 555a74918f3b190ed0fada80a05e5d82acd66638
           path: brainbro-upstream
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
