@@ -6,7 +6,8 @@ A standalone memory provider for [Hermes Agent](https://github.com/NousResearch/
 
 - Recalls relevant BrainBro notes automatically before non-trivial turns.
 - In opt-in read-write mode, durably mirrors successful native Hermes memory additions, replacements and removals.
-- Exposes explicit search, remember and archive tools.
+- Exposes search and status tools. Remember and archive tools are shown only to
+  primary agents in read-write mode.
 - Uses BrainBro's collection-scoped MCP HTTP contract, without a runtime Python dependency.
 - Binds credentials and collection to each Hermes profile; fails open on remote outages.
 - Adds a read-only memory search panel in Hermes Desktop.

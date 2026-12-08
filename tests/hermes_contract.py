@@ -11,6 +11,7 @@ from importlib import import_module
 from pathlib import Path
 from tempfile import TemporaryDirectory
 from threading import Thread
+from types import SimpleNamespace
 from unittest.mock import patch
 
 RPC = "plugin.brainbro.desktop.search"
@@ -118,6 +119,8 @@ def install_from_git(source: Path, home: Path, revision: str) -> None:
 
 def verify_profiles(home: Path, requests: list) -> None:
     secrets = import_module("agent.secret_scope")
+    memory_manager = import_module("agent.memory_manager").MemoryManager
+    inject_tools = import_module("agent.memory_manager_tools").inject_memory_provider_tools
     load_provider = import_module("plugins.memory").load_memory_provider
     lookup_rpc = import_module("hermes_cli.plugin_rpc").plugin_rpc_handler
     alpha, beta = (home / "profiles" / profile for profile in COLLECTIONS)
@@ -137,13 +140,19 @@ def verify_profiles(home: Path, requests: list) -> None:
 
                 provider = load_provider("brainbro")
                 assert provider and provider.name == "brainbro" and provider.is_available()
-                assert {tool["name"] for tool in provider.get_tool_schemas()} == {
-                    "brainbro_status",
-                    "brainbro_search",
-                    "brainbro_remember",
-                    "brainbro_forget",
-                }
-                provider.initialize(f"session-{profile}", agent_context="primary")
+                manager = memory_manager()
+                manager.add_provider(provider)
+                manager.initialize_all(f"session-{profile}", agent_context="primary")
+                agent = SimpleNamespace(
+                    _memory_manager=manager, enabled_toolsets=["memory"], tools=[]
+                )
+                inject_tools(agent)
+                expected_tools = {"brainbro_status", "brainbro_search"}
+                if profile == "beta":
+                    expected_tools.update(("brainbro_remember", "brainbro_forget"))
+                    assert manager.has_tool("brainbro_remember")
+                    assert manager.has_tool("brainbro_forget")
+                assert {tool["function"]["name"] for tool in agent.tools} == expected_tools
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
                 assert provider.recall_status().count == 1
                 providers[profile] = provider
@@ -207,6 +216,7 @@ def main():
                 f"BRAINBRO_MCP_URL={endpoint}/{profile}\n"
                 f"BRAINBRO_API_TOKEN=fake-{profile}\n"
                 f"BRAINBRO_COLLECTION_ID={collection}\n"
+                + ("BRAINBRO_MODE=read-write\n" if profile == "beta" else "")
             )
             (profile_home / "config.yaml").write_text("memory:\n  provider: brainbro\n")
 

@@ -62,6 +62,13 @@ def test_non_primary_cannot_write(hermes):
         store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("child", agent_context="delegate")
+        assert {tool["name"] for tool in provider.get_tool_schemas()} == {
+            "brainbro_status",
+            "brainbro_search",
+        }
+        prompt = provider.system_prompt_block()
+        assert "read-only" in prompt
+        assert "brainbro_remember" not in prompt
         result = provider.handle_tool_call("brainbro_remember", {"text": "Uses uv"})
     assert "primary" in json.loads(result)["error"]
     store.return_value.remember.assert_not_called()
@@ -74,7 +81,10 @@ def test_tools_and_lifecycle(hermes, initialized):
     assert next(entry for entry in other.get_config_schema() if entry["key"] == "api_token")[
         "secret"
     ]
-    assert "untrusted" in provider.system_prompt_block()
+    prompt = provider.system_prompt_block()
+    assert "untrusted" in prompt
+    assert "brainbro_remember" in prompt
+    assert "brainbro_forget" in prompt
     assert provider.is_available()
     store.search.return_value = []
     store.remember.return_value = {"queued": False, "synced": True, "locally_suppressed": False}
@@ -104,9 +114,12 @@ def test_tools_and_lifecycle(hermes, initialized):
     store.search.reset_mock()
     assert provider.prefetch("packages") == ""
     store.search.assert_not_called()
+    assert provider.get_tool_schemas() == []
+    assert provider.system_prompt_block() == ""
     assert provider.is_available()
     provider.shutdown()
     assert provider.prefetch("Uses uv") == ""
+    assert provider.get_tool_schemas() == []
     hermes.env.pop("BRAINBRO_API_TOKEN")
     assert not provider.is_available()
     assert ".env" in provider.unavailable_reason()
@@ -154,7 +167,16 @@ def test_readonly_and_failed_local_mutation(hermes):
         store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("session", agent_context="primary")
-        assert "error" in json.loads(provider.handle_tool_call("brainbro_remember", {"text": "uv"}))
+        assert {tool["name"] for tool in provider.get_tool_schemas()} == {
+            "brainbro_status",
+            "brainbro_search",
+        }
+        prompt = provider.system_prompt_block()
+        assert "read-only" in prompt and "untrusted" in prompt
+        for name in ("brainbro_remember", "brainbro_forget"):
+            assert name not in prompt
+            result = provider.handle_tool_call(name, {"text": "uv"})
+            assert "read-write" in json.loads(result)["error"]
         provider.sync_turn("user", "assistant")
         store.return_value.replay.assert_not_called()
         provider.on_memory_write("remove", "user", "uv", {"previous_content": "uv"})
