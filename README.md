@@ -16,7 +16,8 @@ This is an initial integration, not an independent LLM-based conversation extrac
 
 ## Install
 
-Requires **Hermes Agent 0.23.6 or newer**. For the CLI, use the full commit SHA of the
+Requires **Hermes Agent 0.23.6 or newer**. CI tests both **0.23.6** and **1.0.0**.
+For the CLI, use the full commit SHA of the
 [stable release](https://github.com/ragnarok22/hermes-brainbro/releases/latest) you reviewed:
 
 ```bash
@@ -147,9 +148,11 @@ uv run --no-sync uv build --no-build-isolation
 
 To apply formatting locally, run `uv run ruff format .`.
 
-CI verifies Python 3.11–3.14, audits locked dependencies, and runs the
-Git installers, memory loader and Desktop RPC with real Hermes 0.23.6 using
-disposable profiles and a simulated BrainBro endpoint. CI also exercises the actual companion BrainBro backend and PostgreSQL through loopback HTTP.
+CI verifies Python 3.11–3.14 and audits locked dependencies. On Hermes Agent
+0.23.6 and 1.0.0, it exercises the Git installers, memory loading, native settings,
+Desktop RPC and the update feed using disposable profiles and a simulated
+BrainBro endpoint. CI also exercises the companion BrainBro backend and PostgreSQL
+through loopback HTTP.
 
 Desktop development requires Node.js 24.15+:
 

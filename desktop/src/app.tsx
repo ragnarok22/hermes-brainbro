@@ -1,12 +1,13 @@
 import {
+  Badge,
   Button,
   Codicon,
   gatewayActivationEpoch,
   host,
   Input,
-  type PluginContext,
   type ProfileRoute,
   ScrollArea,
+  useGatewayActivationEpoch,
 } from '@hermes/plugin-sdk'
 import {
   type FormEvent,
@@ -16,134 +17,142 @@ import {
   useRef,
   useState,
 } from 'react'
+import { type AgentRoster, agentGroups, routeKey } from './agents'
+import { type Note, type SearchState, searchAgent } from './search'
+import { notebookStyles } from './styles'
 
-type Note = { id: string; title: string; body: string }
-type SearchResult =
-  | { success: true; items: Note[] }
-  | { success: false; error: string }
-type Roster = { routes: ProfileRoute[] } | { error: string }
-
-function routeKey(route: ProfileRoute) {
-  return JSON.stringify([
-    route.connectionId,
-    route.profile,
-    route.targetProfile,
-    route.mode,
-  ])
-}
-
-export function App({ ctx }: { ctx: PluginContext }) {
-  const [epoch, setEpoch] = useState(gatewayActivationEpoch)
+export function App() {
+  const epoch = useGatewayActivationEpoch()
   const [attempt, setAttempt] = useState(0)
 
-  useEffect(() => {
-    // The SDK counter is local state. No BrainBro polling or automatic searches.
-    return ctx.setInterval(() => setEpoch(gatewayActivationEpoch()), 250)
-  }, [ctx])
-
   return (
-    <ScrollArea className="h-full min-h-0 w-full">
-      <main className="mx-auto flex w-full max-w-3xl flex-col gap-6 px-5 py-8">
-        <header className="border-b border-border pb-5">
-          <div className="mb-2 flex items-center gap-2 text-xs font-semibold uppercase tracking-widest text-muted-foreground">
-            <Codicon name="notebook" size={16} />
-            BrainBro · Read only
-          </div>
-          <h1 className="text-3xl font-semibold tracking-tight">
-            Memory search
-          </h1>
-          <p className="mt-2 text-sm text-muted-foreground">
-            Find saved notes in the BrainBro collection connected to a Hermes
-            agent.
-          </p>
-        </header>
-        <AgentSearch
+    <>
+      <style>{notebookStyles}</style>
+      <ScrollArea className="h-full min-h-0 w-full">
+        <Notebook
           key={`${epoch}:${attempt}`}
           epoch={epoch}
           reload={() => setAttempt((value) => value + 1)}
         />
-      </main>
-    </ScrollArea>
-  )
-}
-
-function AgentSearch({ epoch, reload }: { epoch: number; reload: () => void }) {
-  const [roster, setRoster] = useState<Roster | null>(null)
-  const [selected, setSelected] = useState('')
-  const routes = roster && 'routes' in roster ? roster.routes : []
-  const route = routes.find((item) => routeKey(item) === selected)
-
-  useEffect(() => {
-    let current = true
-    host.profileRoutes().then(
-      (items) => {
-        if (current && gatewayActivationEpoch() === epoch) {
-          setRoster({
-            routes: [
-              ...new Map(items.map((item) => [routeKey(item), item])).values(),
-            ],
-          })
-        }
-      },
-      () => {
-        if (current && gatewayActivationEpoch() === epoch) {
-          setRoster({
-            error:
-              'Could not load Hermes agents. Check the connection and try again.',
-          })
-        }
-      },
-    )
-    return () => {
-      current = false
-    }
-  }, [epoch])
-
-  return (
-    <>
-      <div className="flex flex-wrap items-end gap-2">
-        <label className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium">
-          Hermes agent
-          <select
-            className="h-9 w-full rounded-md border border-input bg-background px-3 text-sm"
-            disabled={routes.length === 0}
-            value={selected}
-            onChange={(event) => setSelected(event.target.value)}
-          >
-            <option value="">Select an agent</option>
-            {routes.map((item) => (
-              <option key={routeKey(item)} value={routeKey(item)}>
-                {item.profile} ·{' '}
-                {item.mode === 'local' ? 'Local' : item.connectionId}
-              </option>
-            ))}
-          </select>
-        </label>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={!roster}
-          onClick={reload}
-        >
-          Reload agents
-        </Button>
-      </div>
-      {!roster ? <p role="status">Loading Hermes agents…</p> : null}
-      {roster && 'error' in roster ? <p role="alert">{roster.error}</p> : null}
-      {roster && 'routes' in roster && !routes.length ? (
-        <p role="status">Connect a Hermes agent, then reload the list.</p>
-      ) : null}
-      {route ? <Search key={selected} route={route} epoch={epoch} /> : null}
+      </ScrollArea>
     </>
   )
 }
 
-function Search({ route, epoch }: { route: ProfileRoute; epoch: number }) {
+function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
+  const [routes, setRoutes] = useState<ProfileRoute[] | null>(null)
+  const [rosterFailed, setRosterFailed] = useState(false)
+  const [metadata, setMetadata] = useState<AgentRoster>()
+  const [selected, setSelected] = useState('')
+  const groups = routes ? agentGroups(routes, metadata) : []
+  const agent = groups.flatMap((group) => group.agents).find((item) => item.key === selected)
+  const loading = !routes && !rosterFailed
+  const guidance = loading
+    ? 'Loading Hermes agents…'
+    : rosterFailed
+      ? 'Reload agents to try again.'
+      : groups.length
+        ? 'Choose a Hermes agent to start searching.'
+        : 'Connect a Hermes agent, then reload the list.'
+
+  useEffect(() => {
+    let mounted = true
+    const current = () => mounted && gatewayActivationEpoch() === epoch
+    host.profileRoutes().then(
+      (items) => {
+        if (current()) setRoutes(items)
+      },
+      () => {
+        if (current()) setRosterFailed(true)
+      },
+    )
+    // Names are optional. Only profileRoutes() supplies descriptors for RPC.
+    host.agents?.().then(
+      (roster) => {
+        if (current()) setMetadata(roster)
+      },
+      () => {},
+    )
+    return () => {
+      mounted = false
+    }
+  }, [epoch])
+
+  return (
+    <div className="bb-notebook">
+      <header className="bb-notebook-bar">
+        <div className="bb-notebook-brand">
+          <Codicon name="notebook" size={18} />
+          <strong>BrainBro</strong>
+          <Badge variant="outline">Read only</Badge>
+        </div>
+        <div className="bb-notebook-agents">
+          <label className="bb-notebook-picker">
+            <span>Hermes agent</span>
+            <select
+              disabled={!groups.length}
+              value={selected}
+              onChange={(event) => setSelected(event.target.value)}
+            >
+              <option value="">{loading ? 'Loading agents…' : 'Choose an agent'}</option>
+              {groups.map((group) => (
+                <optgroup key={group.key} label={group.label}>
+                  {group.agents.map((item) => (
+                    <option key={item.key} value={item.key}>{item.name}</option>
+                  ))}
+                </optgroup>
+              ))}
+            </select>
+          </label>
+          <Button
+            type="button"
+            variant="outline"
+            size="icon"
+            title="Reload agents"
+            aria-label="Reload agents"
+            disabled={loading}
+            onClick={reload}
+          >
+            <Codicon name="refresh" size={16} />
+          </Button>
+        </div>
+      </header>
+      {rosterFailed ? (
+        <p className="bb-notebook-roster-error" role="alert">
+          Could not load Hermes agents. Check your connection and reload the list.
+        </p>
+      ) : null}
+      <Search
+        key={agent?.key ?? 'no-agent'}
+        route={agent?.route}
+        epoch={epoch}
+        label={agent?.label}
+        guidance={guidance}
+        reload={reload}
+      />
+    </div>
+  )
+}
+
+function Search({
+  route,
+  epoch,
+  label,
+  guidance,
+  reload,
+}: {
+  route: ProfileRoute | undefined
+  epoch: number
+  label: string | undefined
+  guidance: string
+  reload: () => void
+}) {
   const queryId = useId()
+  const hintId = useId()
   const [query, setQuery] = useState('')
-  const [pending, setPending] = useState(false)
-  const [result, setResult] = useState<SearchResult | null>(null)
+  const [state, setState] = useState<SearchState>({ type: 'ready' })
   const active = useRef(false)
+  const pending = state.type === 'pending'
 
   useLayoutEffect(() => {
     active.current = true
@@ -152,103 +161,120 @@ function Search({ route, epoch }: { route: ProfileRoute; epoch: number }) {
     }
   }, [])
 
-  async function search(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     const text = query.trim()
     const current = () => active.current && epoch === gatewayActivationEpoch()
-    if (!text || text.length > 500 || pending || !current()) return
+    if (!route || !text || text.length > 500 || pending || !current()) return
 
-    setPending(true)
-    setResult(null)
-    try {
-      const routes = await host.profileRoutes()
-      if (!current()) return
-      const registered = routes.find(
-        (item) => routeKey(item) === routeKey(route),
-      )
-      if (!registered) {
-        setResult({
-          success: false,
-          error: 'This agent route changed. Reload agents and try again.',
-        })
-        return
-      }
-      const response = await host.requestProfile<SearchResult>(
-        registered,
-        'plugin.brainbro.desktop.search',
-        { profile: registered.targetProfile, query: text },
-        90000,
-        { spawnPriority: 'foreground' },
-      )
-      if (current()) setResult(response)
-    } catch {
-      if (current()) {
-        setResult({
-          success: false,
-          error:
-            'Could not reach BrainBro. Check that the plugin is enabled on this agent.',
-        })
-      }
-    } finally {
-      setPending(false)
-    }
+    setState({ type: 'pending' })
+    const result = await searchAgent(route, text, current)
+    if (result && current()) setState(result)
   }
 
   return (
-    <>
-      <form className="flex flex-wrap items-end gap-2" onSubmit={search}>
-        <label
-          htmlFor={queryId}
-          className="flex min-w-0 flex-1 flex-col gap-1.5 text-sm font-medium"
-        >
-          Search notes
-          <Input
-            id={queryId}
-            type="search"
-            maxLength={500}
-            required
-            placeholder="A topic or a detail you remember"
-            value={query}
-            onChange={(event) => setQuery(event.target.value)}
-          />
-        </label>
-        <Button
-          type="submit"
-          disabled={pending || !query.trim()}
-          loading={pending}
-        >
-          Search
-        </Button>
-      </form>
-      {pending ? <p role="status">Searching the collection…</p> : null}
-      {result?.success === false ? <p role="alert">{result.error}</p> : null}
-      {result?.success ? (
-        <section
-          aria-label="Search results"
-          className="border-t border-border pt-4"
-        >
-          <p
-            role="status"
-            className="mb-3 text-xs font-semibold uppercase tracking-widest"
-          >
-            {result.items.length
-              ? `Matches · ${result.items.length}`
-              : 'No matching notes'}
+    <main className="bb-notebook-page" aria-labelledby="brainbro-heading">
+      <section className="bb-notebook-cover">
+        <div className="bb-notebook-emblem" aria-hidden="true">
+          <Codicon name="notebook" size={25} />
+        </div>
+        <h1 id="brainbro-heading">Find a saved note</h1>
+        <p className="bb-notebook-intro">
+          Search the BrainBro notes connected to your Hermes agent.
+        </p>
+        <form className="bb-notebook-form" onSubmit={submit}>
+          <label htmlFor={queryId}>Search notes</label>
+          <div className="bb-notebook-controls">
+            <Input
+              id={queryId}
+              type="search"
+              aria-describedby={hintId}
+              placeholder="e.g. What did we decide about backups?"
+              maxLength={500}
+              required
+              disabled={!route}
+              value={query}
+              onChange={(event) => setQuery(event.target.value)}
+            />
+            <Button type="submit" disabled={!route || pending || !query.trim()}>
+              <Codicon name="search" size={16} />
+              Search
+            </Button>
+          </div>
+          <p id={hintId} className="bb-notebook-hint">
+            {label ? <>Collection for <strong>{label}</strong></> : guidance}
           </p>
-          <ul className="divide-y divide-border">
-            {result.items.map((note) => (
-              <li key={note.id} className="break-words py-4">
-                <h2 className="font-semibold">
-                  {note.title || 'Untitled note'}
-                </h2>
-                <p className="mt-1 whitespace-pre-wrap text-sm text-muted-foreground">
-                  {note.body}
-                </p>
-              </li>
-            ))}
-          </ul>
+          <p className="bb-notebook-announcement" role="status">
+            {pending ? 'Searching notes…' : ''}
+          </p>
+        </form>
+      </section>
+
+      {state.type === 'error' ? (
+        <section className="bb-notebook-state">
+          <div role="alert">
+            <h2>{state.title}</h2>
+            <p>{state.description}</p>
+          </div>
+          {state.reload ? (
+            <Button type="button" variant="outline" onClick={reload}>
+              Reload agents
+            </Button>
+          ) : null}
         </section>
       ) : null}
-    </>
+
+      {state.type === 'results' ? (
+        <section aria-labelledby="brainbro-results">
+          <h2 id="brainbro-results" className="bb-notebook-results-heading">
+            {state.items.length ? 'Search results' : 'No matching notes'}
+          </h2>
+          <p className="bb-notebook-result-count" role="status">
+            {state.items.length
+              ? `${state.items.length} ${state.items.length === 1 ? 'note' : 'notes'} found`
+              : 'Try a shorter phrase or a different detail you remember.'}
+          </p>
+          {state.items.length ? (
+            <ul className="bb-notebook-notes">
+              {state.items.map((note) => <NoteResult key={note.id} note={note} />)}
+            </ul>
+          ) : null}
+        </section>
+      ) : null}
+    </main>
+  )
+}
+
+function NoteResult({ note }: { note: Note }) {
+  const excerptId = useId()
+  const [expanded, setExpanded] = useState(false)
+  const title = note.title.trim() || 'Untitled note'
+  const excerpt = note.body.trim()
+  const firstLines = excerpt.split('\n').slice(0, 3).join('\n')
+  const characters = Array.from(firstLines)
+  const preview = characters.slice(0, 220).join('').trimEnd()
+  const hasMore = preview !== excerpt
+
+  return (
+    <li className="bb-notebook-note">
+      <h3>{title}</h3>
+      <p id={excerptId} className="bb-notebook-excerpt">
+        {(expanded ? excerpt : `${preview}${hasMore ? '…' : ''}`) || 'No excerpt available.'}
+      </p>
+      {hasMore ? (
+        <Button
+          type="button"
+          variant="ghost"
+          size="sm"
+          aria-expanded={expanded}
+          aria-controls={excerptId}
+          aria-label={`${expanded ? 'Show less' : 'Show more'}: ${title}`}
+          onClick={() => setExpanded(!expanded)}
+        >
+          {expanded ? 'Show less' : 'Show more'}
+          <Codicon name={expanded ? 'chevron-up' : 'chevron-down'} size={14} />
+        </Button>
+      ) : null}
+    </li>
   )
 }

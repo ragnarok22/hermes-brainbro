@@ -53,15 +53,24 @@ jobs:
       - run: npm audit --audit-level=high
 
   hermes-contract:
+    name: Hermes contract (${{ matrix.version }})
     runs-on: ubuntu-latest
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - version: '0.23.6'
+            ref: a6d60eda2aa6d0bf59189a79647ca8e35600a141
+          - version: '1.0.0'
+            ref: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Checkout Hermes Agent v0.23.6
+      - name: Checkout Hermes Agent v${{ matrix.version }}
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
-          ref: a6d60eda2aa6d0bf59189a79647ca8e35600a141
+          ref: ${{ matrix.ref }}
           path: hermes-upstream
       - run: uv sync --locked --python 3.14
       - run: uv sync --project hermes-upstream --locked --no-dev --python 3.14
@@ -76,7 +85,7 @@ jobs:
         run: |
           uv run --project hermes-upstream --locked --no-dev hermes plugins doctor "$PLUGIN_DIR" --ci
           uv run --project hermes-upstream --locked --no-dev hermes plugins validate "$PLUGIN_DIR" --install-deps
-      - name: Exercise the real memory loader, Desktop RPC, and profile isolation
+      - name: Exercise memory loading, native settings, Desktop RPC, and profile isolation
         run: uv run --project hermes-upstream --locked --no-dev python "$GITHUB_WORKSPACE/tests/hermes_contract.py" "$PLUGIN_DIR"
       - name: Verify stable update feed with Hermes' parser
         shell: bash
