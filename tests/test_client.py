@@ -1,6 +1,10 @@
 import io
 import json
 import unittest
+from http.client import HTTPMessage
+from urllib.error import HTTPError, URLError
+
+import pytest
 
 from brainbro_memory.client import BrainBroClient, BrainBroError
 from brainbro_memory.config import Settings
@@ -62,3 +66,54 @@ class ClientTests(unittest.TestCase):
         with self.assertRaises(BrainBroError) as context:
             self.client.call("search_items", {})
         self.assertNotIn("private", str(context.exception))
+
+
+SETTINGS = Settings(
+    "https://brainbro.example.invalid/api/mcp",
+    "test",
+    "00000000-0000-0000-0000-000000000001",
+)
+
+
+@pytest.mark.parametrize(
+    ("response", "message"),
+    [
+        (HTTPError(SETTINGS.url, 401, "private", HTTPMessage(), None), "HTTP error"),
+        (URLError("private"), "connection failed"),
+        (io.BytesIO(b"private"), "Invalid BrainBro JSON"),
+        (Response({"jsonrpc": "2.0", "id": "wrong", "result": {}}), "JSON-RPC request failed"),
+        (io.BytesIO(b"x" * (4 * 1024 * 1024 + 1)), "exceeded the size limit"),
+    ],
+)
+def test_malformed_or_failed_handshake(response, message):
+    class Opener:
+        def open(self, request, timeout):
+            if isinstance(response, Exception):
+                raise response
+            return response
+
+    with pytest.raises(BrainBroError, match=message) as error:
+        BrainBroClient(SETTINGS, opener=Opener()).initialize()
+    assert "private" not in str(error.value)
+
+
+def test_failed_notification_retries_the_handshake():
+    class BadNotificationOnce(FakeOpener):
+        def open(self, request, timeout):
+            response = super().open(request, timeout)
+            if len(self.messages) == 2:
+                return Response({}, status=200)
+            return response
+
+    opener = BadNotificationOnce()
+    client = BrainBroClient(SETTINGS, opener=opener)
+    with pytest.raises(BrainBroError, match="notification"):
+        client.initialize()
+    assert client.call("search_items", {}) == {"items": []}
+    assert [message["method"] for message in opener.messages] == [
+        "initialize",
+        "notifications/initialized",
+        "initialize",
+        "notifications/initialized",
+        "tools/call",
+    ]

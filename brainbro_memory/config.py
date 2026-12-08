@@ -63,7 +63,7 @@ def schema():
         },
         {
             "key": "api_token",
-            "description": "BrainBro personal access token",
+            "description": "Collection-scoped MCP-only BrainBro token",
             "env_var": "BRAINBRO_API_TOKEN",
             "secret": True,
             "required": True,

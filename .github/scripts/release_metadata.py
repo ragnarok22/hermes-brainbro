@@ -1,12 +1,16 @@
-"""Generate the release feed and notes for a verified Git revision."""
+"""Generate the stable update feed and install notes for a verified Git revision."""
 
 import argparse
 import re
 import tomllib
-from datetime import datetime, timezone
+from datetime import UTC, datetime
 from pathlib import Path
 
 import yaml
+
+ROOT = Path(__file__).resolve().parents[2]
+REPO = "ragnarok22/hermes-brainbro"
+STABLE_VERSION = r"(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)\.(?:0|[1-9][0-9]*)"
 
 
 def main() -> None:
@@ -16,22 +20,20 @@ def main() -> None:
     parser.add_argument("--output", required=True, type=Path)
     args = parser.parse_args()
 
-    root = Path(__file__).resolve().parents[2]
-    project = tomllib.loads((root / "pyproject.toml").read_text())["project"]
-    manifest = yaml.safe_load((root / "plugin.yaml").read_text())
+    project = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))["project"]
+    manifest = yaml.safe_load((ROOT / "plugin.yaml").read_text(encoding="utf-8"))
     version = project["version"]
-    repo = "ragnarok22/hermes-brainbro"
-    release_url = f"https://github.com/{repo}/releases/tag/{args.tag}"
-    expected_feed = f"https://github.com/{repo}/releases/latest/download/latest.yml"
-    stable_version = r"[0-9]+\.[0-9]+\.[0-9]+"
-    if not re.fullmatch(stable_version, version):
+    if not re.fullmatch(STABLE_VERSION, version):
         raise SystemExit("Only stable semantic versions are supported.")
     if args.tag != f"v{version}" or manifest["version"] != version:
         raise SystemExit("Tag, project and manifest versions must match.")
-    hermes_floor = re.fullmatch(rf">=({stable_version})", str(manifest.get("requires_hermes", "")))
-    if not hermes_floor:
+    floor = re.fullmatch(rf">=({STABLE_VERSION})", manifest.get("requires_hermes", ""))
+    if not floor:
         raise SystemExit("Expected plugin.yaml requires_hermes to be a minimum stable version.")
-    if manifest.get("update_url") != expected_feed:
+    if (
+        manifest.get("update_url")
+        != f"https://github.com/{REPO}/releases/latest/download/latest.yml"
+    ):
         raise SystemExit("Unexpected stable update feed URL.")
     if not re.fullmatch(r"[0-9a-f]{40}", args.sha):
         raise SystemExit("Expected a full lowercase Git commit SHA.")
@@ -39,31 +41,31 @@ def main() -> None:
     args.output.mkdir(parents=True, exist_ok=True)
     feed = {
         "version": version,
-        "released": datetime.now(timezone.utc).isoformat(),
-        "min_hermes": hermes_floor[1],
+        "released": datetime.now(UTC).isoformat(),
+        "min_hermes": floor[1],
         "artifacts": {"git": args.sha},
-        "notes_url": release_url,
+        "notes_url": f"https://github.com/{REPO}/releases/tag/{args.tag}",
     }
     (args.output / "latest.yml").write_text(yaml.safe_dump(feed, sort_keys=False), encoding="utf-8")
-    notes = f"""## Installation
+    notes = f"""## Install
 
 ```sh
-hermes plugins install {repo} --ref {args.sha}
+hermes plugins install {REPO} --ref {args.sha}
+hermes plugins enable brainbro
+hermes memory setup
 ```
 
-For a named profile, add `-p my-profile` after `hermes`.
+Add `-p my-profile` after `hermes` to target a named profile.
+Complete setup in that profile's `.env` and select `brainbro` as its memory provider.
 
-## Upgrade or rollback to this release
+## Upgrade or roll back a pinned install
 
 ```sh
-hermes plugins install {repo} --force --ref {args.sha}
+hermes plugins install {REPO} --force --ref {args.sha}
 ```
 
-Pinned installs remain pinned. Tracked Git installs with a trusted update feed
-can check for updates and update using Hermes. Keep TLS verification enabled;
-see the README for configuration and limitations.
-
-[Changelog](https://github.com/{repo}/blob/{args.sha}/CHANGELOG.md)
+[Setup and Desktop instructions](https://github.com/{REPO}/blob/{args.sha}/README.md) ·
+[Changelog](https://github.com/{REPO}/blob/{args.sha}/CHANGELOG.md)
 """
     (args.output / "release-notes.md").write_text(notes, encoding="utf-8")
 

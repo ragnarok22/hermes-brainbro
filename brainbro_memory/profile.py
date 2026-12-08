@@ -1,43 +1,49 @@
-"""Resolve credentials from the active profile only (UniFi policy)."""
+"""Load settings owned by the active Hermes profile."""
 
-from importlib import import_module
 from pathlib import Path
 
-from .config import Settings
-
-KEYS = (
-    "BRAINBRO_MCP_URL",
-    "BRAINBRO_API_TOKEN",
-    "BRAINBRO_COLLECTION_ID",
-    "BRAINBRO_MODE",
-    "BRAINBRO_TIMEOUT",
-    "BRAINBRO_RECALL_LIMIT",
+from agent.secret_scope import (
+    build_profile_secret_scope,
+    current_secret_scope_home,
+    load_env_file,
+    serves_routed_profile,
 )
+from hermes_constants import get_hermes_home, get_hermes_home_override
+
+from .config import Settings, schema
 
 
-def profile_settings(expected_home=None):
+class ProfileError(ValueError):
+    """Hermes did not provide a safe, unambiguous profile scope."""
+
+
+def active_profile_home() -> Path:
+    if serves_routed_profile() and not get_hermes_home_override():
+        raise ProfileError("No active Hermes profile scope.")
     try:
-        constants = import_module("hermes_constants")
-        secrets = import_module("agent.secret_scope")
-        override = constants.get_hermes_home_override()
-        if secrets.serves_routed_profile() and not override:
-            raise ValueError("Missing active profile.")
-        home = Path(constants.get_hermes_home()).resolve(strict=True)
-        if expected_home and Path(expected_home).resolve(strict=True) != home:
-            raise ValueError("Profile mismatch.")
-        stamped = secrets.current_secret_scope_home()
-        if stamped and Path(stamped).resolve(strict=True) != home:
-            raise ValueError("Secret scope mismatch.")
-        env_path = home / ".env"
-        if env_path.is_symlink() or env_path.resolve().parent != home:
-            raise ValueError("Shared credentials refused.")
-        owned = secrets.load_env_file(env_path)
-        scoped = secrets.build_profile_secret_scope(home, process_home=False)
-        for name in KEYS:
-            value = owned.get(name)
-            if (value is not None and "${" in value) or scoped.get(name) != value:
-                raise ValueError("Shared or overridden credentials refused.")
-        settings = Settings.from_reader(owned.get)
-        return home, settings
-    except Exception:
-        raise ValueError("BrainBro requires explicit, valid profile-owned settings.") from None
+        home = Path(get_hermes_home()).resolve(strict=True)
+        stamped = current_secret_scope_home()
+        stamped_home = Path(stamped).resolve(strict=True) if stamped else home
+    except (OSError, RuntimeError, ValueError):
+        raise ProfileError("Cannot resolve the active Hermes profile.") from None
+    if stamped_home != home:
+        raise ProfileError("Hermes profile identity mismatch.")
+    return home
+
+
+def profile_settings(home: Path) -> Settings:
+    """Use Hermes' dotenv parser and reject ambient, shared and aliased values."""
+    env_path = home / ".env"
+    try:
+        if env_path.is_symlink():
+            raise ProfileError("Use the profile's own BrainBro .env file.")
+        owned = load_env_file(env_path)
+        scoped = build_profile_secret_scope(home, process_home=False)
+    except (OSError, RuntimeError):
+        raise ProfileError("Cannot read the active Hermes profile settings.") from None
+    for entry in schema():
+        name = entry["env_var"]
+        value = owned.get(name)
+        if (value is not None and "${" in value) or scoped.get(name) != value:
+            raise ValueError("Shared or overridden BrainBro profile settings are not supported.")
+    return Settings.from_reader(owned.get)

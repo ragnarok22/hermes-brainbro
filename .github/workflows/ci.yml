@@ -1,6 +1,8 @@
 name: CI
+
 on:
   push:
+    branches: ['**']
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -14,75 +16,97 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.11', '3.14']
+        python: ['3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-        with:
-          python-version: ${{ matrix.python }}
-      - run: uv sync --locked
+      - run: uv sync --locked --python "${{ matrix.python }}"
       - run: uv run --no-sync ruff check .
-      - name: Format check (show differences)
+      - run: uv run --no-sync ruff format --diff .
+      - run: uv run --no-sync ty check
         if: always() && !cancelled()
-        run: uv run --no-sync ruff format --diff .
-      - name: Unit tests and coverage
+      - run: uv run --no-sync pytest --cov --cov-fail-under=90 --cov-report=term-missing --cov-report=xml
         if: always() && !cancelled()
-        run: uv run --no-sync pytest --cov --cov-report=term-missing
-      - name: Build wheel and sdist
-        if: always() && !cancelled()
-        run: uv build
-      - name: Type check
-        if: always() && !cancelled()
-        run: uv run --no-sync ty check
-      - name: Audit dependencies
-        if: always() && !cancelled()
-        run: |
-          uv export --locked --all-groups --no-hashes --format requirements-txt --no-emit-project --output-file "$RUNNER_TEMP/requirements-audit.txt"
-          uvx --python 3.11 --from pip-audit==2.9.0 pip-audit --no-deps --disable-pip --requirement "$RUNNER_TEMP/requirements-audit.txt"
+      - run: uv run --no-sync uv build --no-build-isolation
+      - name: Upload coverage
+        uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
+        with:
+          name: coverage-${{ matrix.python }}
+          path: coverage.xml
+
+  desktop:
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: desktop
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: actions/setup-node@249970729cb0ef3589644e2896645e5dc5ba9c38 # v6.5.0
+        with:
+          node-version: '24'
+      - run: npm ci
+      - run: npm run check:bundle
+      - run: npm run format:check
+      - run: npm run lint
+      - run: npm run typecheck
+      - run: npm test
+      - run: npm audit --audit-level=high
 
   hermes-contract:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - name: Checkout Hermes Agent v0.23.6
+        uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
           ref: a6d60eda2aa6d0bf59189a79647ca8e35600a141
           path: hermes-upstream
+      - run: uv sync --locked --python 3.14
       - run: uv sync --project hermes-upstream --locked --no-dev --python 3.14
-      - name: Verify real Hermes memory provider and profile isolation
-        run: uv run --project hermes-upstream --locked --no-dev python "$GITHUB_WORKSPACE/tests/hermes_profile_contract.py"
-      - name: Verify stable release feed against Hermes
+      - name: Stage a clean plugin and isolated Hermes home
         shell: bash
         run: |
-          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          mkdir -p "$RUNNER_TEMP/source/brainbro" "$RUNNER_TEMP/hermes-home"
+          git archive HEAD | tar -x -C "$RUNNER_TEMP/source/brainbro"
+          echo "HERMES_HOME=$RUNNER_TEMP/hermes-home" >> "$GITHUB_ENV"
+          echo "PLUGIN_DIR=$RUNNER_TEMP/source/brainbro" >> "$GITHUB_ENV"
+      - name: Validate native registration and Git package
+        run: |
+          uv run --project hermes-upstream --locked --no-dev hermes plugins doctor "$PLUGIN_DIR" --ci
+          uv run --project hermes-upstream --locked --no-dev hermes plugins validate "$PLUGIN_DIR" --install-deps
+      - name: Exercise the real memory loader, Desktop RPC, and profile isolation
+        run: uv run --project hermes-upstream --locked --no-dev python "$GITHUB_WORKSPACE/tests/hermes_contract.py" "$PLUGIN_DIR"
+      - name: Verify stable update feed with Hermes' parser
+        shell: bash
+        run: |
+          version=$(uv run --no-sync python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
           sha=$(git rev-parse HEAD)
-          uv run --project "$GITHUB_WORKSPACE" --locked --python 3.14 python .github/scripts/release_metadata.py --tag "v$version" --sha "$sha" --output "$RUNNER_TEMP/release-metadata"
-          uv run --project hermes-upstream --locked --no-dev python - "$RUNNER_TEMP/release-metadata" "$version" "$sha" <<'PY'
+          uv run --no-sync python .github/scripts/release_metadata.py --tag "v$version" --sha "$sha" --output "$RUNNER_TEMP/release"
+          uv run --project hermes-upstream --locked --no-dev python - "$RUNNER_TEMP/release/latest.yml" "$version" "$sha" <<'PY'
           import sys
           from pathlib import Path
           from hermes_cli.plugins_updates import parse_feed_yml
-          directory, version, sha = sys.argv[1:]
-          feed = parse_feed_yml((Path(directory) / "latest.yml").read_text())
+
+          path, version, sha = sys.argv[1:]
+          feed = parse_feed_yml(Path(path).read_text(encoding="utf-8"))
           assert feed["version"] == version
           assert feed["artifacts"]["git"] == sha
           assert feed["min_hermes"] == "0.23.6"
           PY
-          if uv run --project "$GITHUB_WORKSPACE" --locked --python 3.14 python .github/scripts/release_metadata.py --tag v999.999.999 --sha "$sha" --output "$RUNNER_TEMP/invalid-release"; then
-            echo "Mismatched release tag accepted" >&2
+          if uv run --no-sync python .github/scripts/release_metadata.py --tag v999.999.999 --sha "$sha" --output "$RUNNER_TEMP/invalid-release"; then
+            echo "Mismatched version unexpectedly accepted" >&2
             exit 1
           fi
-      - name: Validate native plugin registration and catalog
-        shell: bash
-        run: |
-          archive_root="$(mktemp -d "$RUNNER_TEMP/hermes-brainbro.XXXXXX")"
-          trap 'rm -rf -- "$archive_root"' EXIT
-          plugin_dir="$archive_root/brainbro"
-          mkdir -p "$plugin_dir"
-          git archive HEAD | tar -x -C "$plugin_dir"
-          uv run --project hermes-upstream --locked --no-dev hermes plugins doctor "$plugin_dir" --ci
-          uv run --project hermes-upstream --locked --no-dev hermes plugins validate "$plugin_dir" --install-deps
+
+  dependency-audit:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+      - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
+      - run: uv export --locked --all-groups --no-hashes --no-emit-project --format requirements-txt --output-file "$RUNNER_TEMP/requirements-audit.txt"
+      - run: uvx --python 3.11 --from pip-audit==2.9.0 pip-audit --no-deps --disable-pip --requirement "$RUNNER_TEMP/requirements-audit.txt"
 
   brainbro-contract:
     runs-on: ubuntu-latest
@@ -105,7 +129,7 @@ jobs:
         with:
           repository: ragnarok22/brainbro
           # Companion PR #1; update only to an explicitly reviewed commit.
-          ref: 555a74918f3b190ed0fada80a05e5d82acd66638
+          ref: 53b8f1835a0fd163dcf15e7e40a08d65da9414a3
           path: brainbro-upstream
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

@@ -1,9 +1,21 @@
 # Changelog
 
-## Unreleased (0.1.0 candidate)
+## Unreleased
 
-- Require Hermes 0.23.6 or newer and BrainBro's scoped memory contract v1.
-- Strict profile-owned credentials; recall-only by default; status diagnostics.
-- Persistent profile-local outbox, idempotent server replay and recall tombstones.
-- Collection-scoped search; no global personal-token fallback.
-- CI, release metadata and version-pinned installation.
+- Enforce collection-scoped MCP credentials and recall-only by default.
+- Add durable FIFO synchronization, idempotent mutation retries and local tombstones.
+- Add `brainbro_status` diagnostics and real BrainBro/PostgreSQL integration tests.
+
+- Search the configured BrainBro collection from a read-only panel in Hermes Desktop.
+- Install from Git with the Hermes CLI or Hermes Market, and check tracked Git
+  installs against the stable release feed.
+- Keep BrainBro settings in each profile's own `.env`; missing or shared
+  credentials no longer fall back to the launch environment.
+
+## 0.1.0
+
+- Added the BrainBro memory provider for Hermes: recall relevant notes before
+  turns, mirror successful native memory changes, and search, save or archive
+  notes explicitly.
+- Limit recall and mutations to the configured collection and keep native
+  Hermes memory available during BrainBro outages.

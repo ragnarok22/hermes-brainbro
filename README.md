@@ -1,25 +1,109 @@
 # Hermes BrainBro
 
-Native [Hermes Agent](https://github.com/NousResearch/hermes-agent) memory provider backed by [BrainBro](https://brainbro.app/). Requires Hermes 0.23.6+ and the collection-scoped BrainBro MCP contract v1 ([backend PR](https://github.com/ragnarok22/brainbro/pull/1)). **Candidate only: do not install against the old backend or production personal tokens.**
+A standalone memory provider for [Hermes Agent](https://github.com/NousResearch/hermes-agent) backed by [BrainBro](https://brainbro.app/).
 
-## Setup
+## What it does
 
-1. Create a disposable dedicated collection on a compatible BrainBro instance. The server administrator issues a restricted credential with `python manage.py issue_memory_token USERNAME COLLECTION_UUID`. Only add `--write` for a dedicated write-test collection. Normal personal tokens cannot be used.
-2. Install the reviewed full commit SHA in an isolated Hermes profile. Replace RELEASE_SHA with the actual reviewed revision:
+- Recalls relevant BrainBro notes automatically before non-trivial turns.
+- In opt-in read-write mode, durably mirrors successful native Hermes memory additions, replacements and removals.
+- Exposes explicit search, remember and archive tools.
+- Uses BrainBro's collection-scoped MCP HTTP contract, without a runtime Python dependency.
+- Binds credentials and collection to each Hermes profile; fails open on remote outages.
+- Adds a read-only memory search panel in Hermes Desktop.
 
-```sh
-hermes -p brainbro-test plugins install ragnarok22/hermes-brainbro --ref RELEASE_SHA
-hermes -p brainbro-test plugins enable brainbro
+This is an initial integration, not an independent LLM-based conversation extraction service. Hermes decides which durable facts to remember through its memory tool. It does not automatically export full turns.
+
+## Install
+
+Requires **Hermes Agent 0.23.6 or newer**. For the CLI, use the full commit SHA of the
+[stable release](https://github.com/ragnarok22/hermes-brainbro/releases/latest) you reviewed:
+
+```bash
+hermes plugins install ragnarok22/hermes-brainbro --ref RELEASE_SHA
+hermes plugins enable brainbro
 ```
 
-3. Put the values from [.env.example](.env.example) into that profile's own private `.env` (mode 0600). Never enter credentials into agent chat. If using the wizard, run `hermes -p brainbro-test memory setup` and select brainbro. Confirm the profile config contains:
+For a named profile, add `-p my-profile` immediately after `hermes` in each
+command. The plugin and memory provider both use the ID `brainbro`.
+
+You can also use **Hermes Market → Install from Git** with
+`ragnarok22/hermes-brainbro`. Select **Agent** on the backend that will run the
+plugin. This is a Git installation; BrainBro is not listed in the curated catalog.
+
+<details>
+<summary>Manual directory installation</summary>
+
+Clone a reviewed revision into `plugins/brainbro` under the active profile's
+Hermes home. Existing clones with this layout can still be used. The checkout
+does not need to be installed into the Python environment. For package-based
+discovery, the wheel also declares a Hermes memory-provider entry point.
+
+</details>
+
+## Set up a profile
+
+Requires the collection-scoped MCP contract v1 ([BrainBro backend PR #1](https://github.com/ragnarok22/brainbro/pull/1)). Create a disposable dedicated collection. A server administrator issues its credential with `python manage.py issue_memory_token USERNAME COLLECTION_UUID` (read-only by default; add `--write` only for explicitly authorized write tests). Normal personal tokens are unsupported. The provider uses POSIX file locking (Linux/macOS).
+
+Enter these values when selecting `brainbro` in `hermes memory setup`, or put
+them in the active profile's own `.env` (typically `~/.hermes/.env` or
+`~/.hermes/profiles/my-profile/.env`):
+
+```dotenv
+BRAINBRO_MCP_URL=https://brainbro.example.com/api/mcp
+BRAINBRO_API_TOKEN=your-collection-scoped-token
+BRAINBRO_MODE=recall-only
+BRAINBRO_COLLECTION_ID=00000000-0000-0000-0000-000000000000
+BRAINBRO_TIMEOUT=3
+BRAINBRO_RECALL_LIMIT=5
+```
+
+If configuring by hand, select the provider in the same profile's `config.yaml`:
 
 ```yaml
 memory:
   provider: brainbro
 ```
 
-Start a new session in the profile. Ask Hermes to use `brainbro_status` to verify scoped credentials, collection, latency and pending writes. `hermes memory status` validates discovery/configuration but is not a remote connectivity test. Start in recall-only mode and only enable read-write after checking isolation. This is a memory provider, not a whole-conversation export service.
+Start a new session or restart the gateway after setup or credential changes.
+Each profile needs its own literal settings; shell exports, symlinked `.env`
+files, template references and shared overrides are rejected. Ask the agent to run `brainbro_status` to verify the remote contract, collection permission and pending writes. Do not enable `read-write` until the read-only smoke test passes.
+
+## Hermes Desktop
+
+1. Install, enable and configure the Agent half on the backend/profile you want
+   to search.
+2. In **Hermes Market → Install from Git**, enter `ragnarok22/hermes-brainbro`
+   and select **Desktop**. For a remote agent, install this half on the machine
+   running Desktop. Review the source revision in the install dialog.
+3. Enable the Desktop half, open **BrainBro** in the sidebar, and choose a
+   Hermes agent before searching. The panel shows matching note titles and
+   excerpts from that agent's configured collection.
+
+Searches run only when submitted. The panel uses Hermes' profile-routed RPC for
+local and remote agents, clears results when the route changes, and keeps tokens
+on the backend.
+
+## Updates
+
+For pinned Git installations, reinstall the reviewed release by full SHA:
+
+```bash
+hermes plugins install ragnarok22/hermes-brainbro --force --ref RELEASE_SHA
+```
+
+For unpinned, tracked Git installations, Hermes can use the
+[stable update feed](https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml)
+published with each stable release:
+
+```bash
+hermes plugins check-updates
+hermes plugins update brainbro
+```
+
+Use `hermes plugins trust-update-url brainbro` if Hermes asks you to approve the
+feed, after verifying the URL. An unpinned initial install tracks the default
+branch. Reinstall the reviewed revision in Market on the Desktop machine when
+the Desktop half is installed separately.
 
 ## Behavior
 
@@ -30,19 +114,44 @@ Start a new session in the profile. Ask Hermes to use `brainbro_status` to verif
 - If a permanent conflict stalls the FIFO, inspect the server and pending count; do not delete the state database to clear an error. It contains pending text and tombstones. A user may explicitly re-add a fact in read-write mode; the tombstone clears only after acknowledged remote mutation, never before a later queued remove.
 - Each profile must explicitly own its URL, collection and token. Shared, interpolated or ambient credentials are refused. Use distinct collections for agents with different data access. No automatic publication or full transcript upload.
 
-## Upgrade / rollback
-
-Use a reviewed immutable SHA with `hermes -p brainbro-test plugins install ragnarok22/hermes-brainbro --force --ref RELEASE_SHA`. The release workflow publishes an immutable version and update metadata only after CI. Before rollback, turn off the external provider (restore the previous memory.provider value, or builtin) and retain the private state and backup. Revoking the scoped token prevents further remote use; do not delete an outbox containing unacknowledged operations.
+Before rollback, disable the external provider and retain the private state and backup. Revoking the scoped token prevents further remote use. Do not delete an outbox containing unacknowledged operations.
 
 ## Development
 
-```sh
+Install [uv](https://docs.astral.sh/uv/), then:
+
+```bash
 uv sync --locked
 uv run ruff check .
 uv run ruff format --check .
 uv run ty check
-uv run pytest --cov=brainbro_memory --cov-report=term-missing
-uv build
+uv run pytest --cov --cov-fail-under=90
+uv run --no-sync uv build --no-build-isolation
 ```
 
-CI validates the pinned Hermes runtime, provider discovery, profile isolation, release feed and the companion backend's scoped contract using disposable PostgreSQL and loopback HTTP. The private-state queue uses POSIX file locking (Linux/macOS). Deployment acceptance still requires a disposable profile and compatible backend. See [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
+To apply formatting locally, run `uv run ruff format .`.
+
+CI verifies Python 3.11–3.14, audits locked dependencies, and runs the
+Git installers, memory loader and Desktop RPC with real Hermes 0.23.6 using
+disposable profiles and a simulated BrainBro endpoint. CI also exercises the actual companion BrainBro backend and PostgreSQL through loopback HTTP.
+
+Desktop development requires Node.js 24.15+:
+
+```bash
+cd desktop
+npm ci
+npm run typecheck
+npm run lint
+npm test
+npm run build
+```
+
+Commit the regenerated `desktop/plugin.js` with changes to `desktop/src/`.
+Hermes loads that bundle without installing Node dependencies.
+
+To release, keep `pyproject.toml`, `plugin.yaml` and the changelog aligned,
+then push the matching `vMAJOR.MINOR.PATCH` tag from `main`. After CI passes,
+GitHub Actions publishes the release, Python distributions and `latest.yml`.
+
+[Releases](https://github.com/ragnarok22/hermes-brainbro/releases) ·
+[Changelog](CHANGELOG.md) · [Security](SECURITY.md) · [MIT License](LICENSE)

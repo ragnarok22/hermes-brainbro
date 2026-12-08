@@ -4,12 +4,15 @@ version = "0.1.0"
 description = "BrainBro memory provider for Hermes Agent"
 readme = "README.md"
 requires-python = ">=3.11"
-dependencies = []
 license = "MIT"
+license-files = ["LICENSE"]
 authors = [{ name = "Reinier Hernandez" }]
+dependencies = []
 
 [project.urls]
 Repository = "https://github.com/ragnarok22/hermes-brainbro"
+Issues = "https://github.com/ragnarok22/hermes-brainbro/issues"
+Changelog = "https://github.com/ragnarok22/hermes-brainbro/blob/main/CHANGELOG.md"
 
 [project.entry-points."hermes_agent.memory_providers"]
 brainbro = "brainbro_memory.provider:BrainBroMemoryProvider"
@@ -23,6 +26,7 @@ packages = ["brainbro_memory"]
 
 [dependency-groups]
 dev = [
+    "hatchling>=1.26,<2",
     "pytest>=8.3,<10",
     "pytest-cov>=6,<8",
     "pyyaml>=6,<7",
@@ -37,10 +41,21 @@ line-length = 100
 [tool.ruff.lint]
 select = ["E4", "E7", "E9", "F", "I"]
 
+[tool.ty.analysis]
+# These modules are supplied by the host Hermes installation at runtime.
+allowed-unresolved-imports = ["agent.memory_provider", "agent.secret_scope", "hermes_constants"]
+
+[tool.ty.environment]
+python-version = "3.11"
+
+[tool.ty.src]
+# Hermes supplies the package context for this directory-plugin entry point.
+include = ["brainbro_memory", "tests", ".github/scripts"]
 
 [tool.pytest.ini_options]
 testpaths = ["tests"]
 pythonpath = ["."]
+addopts = "-ra"
 
 [tool.coverage.run]
 branch = true
@@ -48,10 +63,3 @@ source = ["brainbro_memory"]
 
 [tool.coverage.report]
 show_missing = true
-
-
-[tool.ty.analysis]
-allowed-unresolved-imports = ["agent.memory_provider"]
-
-[tool.ty.src]
-exclude = ["__init__.py", "integration/brainbro_http_contract.py"]

@@ -1,14 +1,23 @@
 name: brainbro
-label: Hermes BrainBro
+label: BrainBro
 version: "0.1.0"
 requires_hermes: ">=0.23.6"
-description: Collection-scoped BrainBro memory provider for Hermes Agent
-kind: memory
+description: BrainBro memory provider for Hermes Agent
+# Memory discovery finds register_memory_provider separately; the general
+# plugin manager needs this entry point to serve Desktop before a chat starts.
+kind: standalone
+# The pyproject builds an optional wheel. The Git plugin needs no PM installation.
+python_runtime: external
 author: Reinier Hernandez
 license: MIT
 homepage: https://github.com/ragnarok22/hermes-brainbro
 update_url: https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml
-tags: [memory, brainbro]
+tags: [brainbro, memory, notes]
+provides_tools:
+  - brainbro_status
+  - brainbro_search
+  - brainbro_remember
+  - brainbro_forget
 requires_env:
   - BRAINBRO_MCP_URL
   - BRAINBRO_API_TOKEN

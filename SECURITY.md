@@ -1,9 +1,40 @@
-# Security
+# Security policy
 
-Use a dedicated BrainBro collection and a **collection-scoped MCP-only token** issued by the compatible backend. A normal personal token has full REST access and is not supported. Never paste tokens into agent chats. Tokens are profile-owned; ambient process variables, shared dotenv symlinks, templates and overridden values are rejected. Keep the profile .env private (0600) and the host trusted.
+## Supported versions
 
-Recall-only is the default and prohibits remote writes and replay. Read-write requires both an explicit profile mode and server-side permissions. Only primary agents queue remote writes. The provider keeps a local SQLite outbox containing pending memory text; its directory/file must be owned by the running user (0700/0600). Back up that private state along with Hermes; do not share it. Pending operations are not discarded on transport errors. If the local state cannot record a native mutation, the running provider disables external recall; storage loss or restoration from an outdated state backup requires manual reconciliation before re-enabling the provider. Archive is not permanent deletion. Tombstones suppress exact generated note identities locally; other agents, manually copied or edited notes, and direct BrainBro access are outside this local suppression boundary. Separate agents with mutually untrusted data need distinct collections and tokens.
+Use the latest [stable release](https://github.com/ragnarok22/hermes-brainbro/releases/latest)
+and a supported, patched Hermes installation.
 
-The plugin does not export full transcripts, but recalled notes are untrusted and may contain private content; prompts can be forwarded to BrainBro. Use trusted channels and review data retention. HTTPS verification stays enabled (loopback HTTP for testing only). This code executes inside Hermes or its plugin host; it is not an independent sandbox or a security certification.
+## Reporting a vulnerability
 
-Report security concerns privately to the maintainer with fake data. Do not include live credentials or memory content. No production deployment has been accepted yet.
+Use GitHub's private vulnerability reporting feature if available, or contact
+the maintainer privately. Include the BrainBro plugin and Hermes versions,
+the impact, and steps to reproduce with dummy data. Keep tokens, real notes
+and endpoints with private hostnames out of reports.
+
+## Security boundaries
+
+- The endpoint, token, collection and optional settings must be literal values in
+  the active profile's own `.env`. Shared symlinks, secret overlays and
+  process-environment fallback are rejected. An initialized provider cannot
+  read or write on behalf of a different profile.
+- Use a dedicated collection and a collection-scoped MCP-only token. The server
+  enforces scope before search ranking and rejects access to ordinary REST and
+  general MCP tools. Normal personal tokens are unsupported.
+- Recall-only is the default. Remote writes require read-write mode, a primary
+  agent, and explicit server-side permission. Private local SQLite state stores
+  queued facts and tombstones; protect and back it up with the profile. Local
+  state loss requires reconciliation; archive is not permanent deletion.
+- HTTP is accepted only on loopback. Keep TLS verification enabled for remote
+  endpoints. The client does not follow redirects or use environment proxies.
+- Recalled notes are untrusted. Hermes may send them to its model provider;
+  review retention and sharing settings before enabling the plugin.
+- Desktop searches only the selected agent's configured collection over Hermes'
+  authenticated plugin RPC. It receives matching excerpts in memory and does
+  not store them or receive the token. Anyone authorized to use that agent's
+  plugin RPC can search its configured collection.
+
+A local mutation failure disables recall in the affected provider session. Other
+sessions, including Desktop, cannot rely on that in-memory flag; reconcile state
+before restarting or searching from another session. Tombstones suppress exact
+managed note identities, not manually copied or edited notes or direct BrainBro access.
