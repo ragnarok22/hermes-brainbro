@@ -53,6 +53,26 @@ jobs:
       - run: uv sync --project hermes-upstream --locked --no-dev --python 3.14
       - name: Verify real Hermes memory provider and profile isolation
         run: uv run --project hermes-upstream --locked --no-dev python "$GITHUB_WORKSPACE/tests/hermes_profile_contract.py"
+      - name: Verify stable release feed against Hermes
+        shell: bash
+        run: |
+          version=$(python -c 'import tomllib; print(tomllib.load(open("pyproject.toml", "rb"))["project"]["version"])')
+          sha=$(git rev-parse HEAD)
+          uv run --project "$GITHUB_WORKSPACE" --locked --python 3.14 python .github/scripts/release_metadata.py --tag "v$version" --sha "$sha" --output "$RUNNER_TEMP/release-metadata"
+          uv run --project hermes-upstream --locked --no-dev python - "$RUNNER_TEMP/release-metadata" "$version" "$sha" <<'PY'
+          import sys
+          from pathlib import Path
+          from hermes_cli.plugins_updates import parse_feed_yml
+          directory, version, sha = sys.argv[1:]
+          feed = parse_feed_yml((Path(directory) / "latest.yml").read_text())
+          assert feed["version"] == version
+          assert feed["artifacts"]["git"] == sha
+          assert feed["min_hermes"] == "0.23.6"
+          PY
+          if uv run --project "$GITHUB_WORKSPACE" --locked --python 3.14 python .github/scripts/release_metadata.py --tag v999.999.999 --sha "$sha" --output "$RUNNER_TEMP/invalid-release"; then
+            echo "Mismatched release tag accepted" >&2
+            exit 1
+          fi
       - name: Validate native plugin registration and catalog
         shell: bash
         run: |
@@ -63,3 +83,55 @@ jobs:
           git archive HEAD | tar -x -C "$plugin_dir"
           uv run --project hermes-upstream --locked --no-dev hermes plugins doctor "$plugin_dir" --ci
           uv run --project hermes-upstream --locked --no-dev hermes plugins validate "$plugin_dir" --install-deps
+
+  brainbro-contract:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: pgvector/pgvector:0.8.1-pg17
+        env:
+          POSTGRES_DB: brain
+          POSTGRES_USER: brain
+          POSTGRES_PASSWORD: brain
+        ports: ["5442:5432"]
+        options: >-
+          --health-cmd "pg_isready -U brain" --health-interval 5s
+          --health-timeout 5s --health-retries 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          repository: ragnarok22/brainbro
+          # Companion PR #1; update only to an explicitly reviewed commit.
+          ref: ed19a4971e795f3ddc06a7b8c8094953f9e62b2f
+          path: brainbro-upstream
+          persist-credentials: false
+      - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0
+        with:
+          python-version: "3.12"
+      - name: Prepare isolated BrainBro backend
+        working-directory: brainbro-upstream/backend
+        run: |
+          pipx install poetry==2.3.2
+          poetry install --no-interaction
+      - name: Backend lint
+        working-directory: brainbro-upstream/backend
+        run: poetry run ruff check .
+      - name: Backend format (show differences)
+        if: always() && !cancelled()
+        working-directory: brainbro-upstream/backend
+        run: poetry run ruff format --diff .
+      - name: Check database migrations
+        if: always() && !cancelled()
+        working-directory: brainbro-upstream/backend
+        run: poetry run python manage.py makemigrations --check --dry-run --settings=config.settings.testing
+      - name: Backend and real HTTP integration tests
+        if: always() && !cancelled()
+        working-directory: brainbro-upstream/backend
+        env:
+          PYTHONPATH: ${{ github.workspace }}
+        run: |
+          cp "$GITHUB_WORKSPACE/integration/brainbro_http_contract.py" apps/mcp/tests/test_plugin_contract.py
+          poetry run pytest apps/mcp/tests/test_scoped_memory.py apps/mcp/tests/test_mcp.py apps/accounts/tests/test_tokens.py apps/mcp/tests/test_plugin_contract.py

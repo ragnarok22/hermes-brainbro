@@ -39,9 +39,7 @@ class MemoryStore:
         self.last_sync_failed = False
 
     def _call(self, name, arguments):
-        return self.client.call(
-            name, {"collection_id": self.settings.collection_id, **arguments}
-        )
+        return self.client.call(name, {"collection_id": self.settings.collection_id, **arguments})
 
     def status(self):
         start = time.monotonic()
@@ -60,7 +58,11 @@ class MemoryStore:
             ):
                 raise BrainBroError("Unsupported scoped memory contract.")
         except BrainBroError:
-            return {**local, "connected": False, "error": "Scoped credential or backend unavailable."}
+            return {
+                **local,
+                "connected": False,
+                "error": "Scoped credential or backend unavailable.",
+            }
         return {
             **local,
             "connected": True,
@@ -141,9 +143,7 @@ class MemoryStore:
         if not self.writable and hide is None:
             return {"queued": False, "synced": False}
         unhide = fingerprint(memory_title(target, text)) if action != "remove" else None
-        operation = self.outbox.enqueue(
-            payload, hide=hide, unhide=unhide, remote=self.writable
-        )
+        operation = self.outbox.enqueue(payload, hide=hide, unhide=unhide, remote=self.writable)
         if explicit:
             self.replay()
         pending = self.writable and self.outbox.has(operation)

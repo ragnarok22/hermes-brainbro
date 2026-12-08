@@ -29,7 +29,9 @@ def main():
                 f"BRAINBRO_API_TOKEN=fake-profile-{index}\n"
                 f"BRAINBRO_COLLECTION_ID={COLLECTION}\n"
             )
-        with patch.dict(os.environ, {"HERMES_HOME": str(homes[0]), "BRAINBRO_API_TOKEN": "ambient"}):
+        with patch.dict(
+            os.environ, {"HERMES_HOME": str(homes[0]), "BRAINBRO_API_TOKEN": "ambient"}
+        ):
             secrets.set_multiplex_active(True)
             try:
                 providers = []
@@ -38,9 +40,14 @@ def main():
                     try:
                         provider = memory.load_memory_provider("brainbro", register_skills=False)
                         assert provider is not None and provider.is_available()
-                        provider.initialize("session", hermes_home=str(home), agent_context="primary")
+                        provider.initialize(
+                            "session", hermes_home=str(home), agent_context="primary"
+                        )
                         assert provider._store.settings.token == f"fake-profile-{index}"
-                        assert provider._store.settings.url == f"https://profile-{index}.invalid/api/mcp"
+                        assert (
+                            provider._store.settings.url
+                            == f"https://profile-{index}.invalid/api/mcp"
+                        )
                         assert not provider._writable
                         providers.append(provider)
                     finally:

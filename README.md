@@ -45,4 +45,4 @@ uv run pytest --cov=brainbro_memory --cov-report=term-missing
 uv build
 ```
 
-CI validates the pinned Hermes runtime, provider discovery and profile isolation. Backend integration requires the companion PR; use synthetic data and disposable collections. See [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).
+CI validates the pinned Hermes runtime, provider discovery, profile isolation, release feed and the companion backend's scoped contract using disposable PostgreSQL and loopback HTTP. The private-state queue uses POSIX file locking (Linux/macOS). Deployment acceptance still requires a disposable profile and compatible backend. See [SECURITY.md](SECURITY.md) and [CHANGELOG.md](CHANGELOG.md).

@@ -133,10 +133,15 @@ class BrainBroMemoryProvider(MemoryProvider):
             return json.dumps({"error": "BrainBro is not initialized."})
         try:
             if tool_name == "brainbro_status":
-                return json.dumps(self._store.status())
+                status = self._store.status()
+                if self._recall_disabled:
+                    status.update(ready=False, recall_disabled=True)
+                return json.dumps(status)
             if tool_name == "brainbro_search":
                 if self._recall_disabled:
-                    return json.dumps({"error": "External recall is disabled; local state needs review."})
+                    return json.dumps(
+                        {"error": "External recall is disabled; local state needs review."}
+                    )
                 query = args.get("query")
                 if not isinstance(query, str) or not query.strip():
                     return json.dumps({"error": "A non-empty query is required."})
@@ -144,7 +149,9 @@ class BrainBroMemoryProvider(MemoryProvider):
             if tool_name not in {"brainbro_remember", "brainbro_forget"}:
                 return json.dumps({"error": "Unknown BrainBro tool."})
             if not self._writable:
-                return json.dumps({"error": "BrainBro writes require read-write mode and a primary agent."})
+                return json.dumps(
+                    {"error": "BrainBro writes require read-write mode and a primary agent."}
+                )
             text = args.get("text")
             if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
                 return json.dumps({"error": "Memory must contain 1–4000 characters."})
@@ -171,6 +178,7 @@ class BrainBroMemoryProvider(MemoryProvider):
                     logger.warning(
                         "Skipping BrainBro mutation without authoritative previous content."
                     )
+                    self._recall_disabled = True
                     return
                 if action == "replace":
                     self._store.replace(target, previous, content)

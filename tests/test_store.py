@@ -1,4 +1,5 @@
 import tempfile
+import threading
 import unittest
 from types import SimpleNamespace
 from uuid import uuid4
@@ -112,3 +113,30 @@ class StoreTests(unittest.TestCase):
         child.replay()
         self.assertEqual(child.outbox.pending(), 1)
         self.assertEqual(self.client.calls, [])
+
+    def test_native_remove_is_immediate_while_network_is_busy(self):
+        self.store.remember("memory", "Uses uv")
+        started = threading.Event()
+        release = threading.Event()
+        original = self.client.call
+
+        def delayed(name, args):
+            if name == "memory_apply":
+                started.set()
+                assert release.wait(5)
+            return original(name, args)
+
+        self.client.call = delayed
+        worker = threading.Thread(target=self.store.replay)
+        worker.start()
+        try:
+            self.assertTrue(started.wait(5))
+            self.store.forget("memory", "Uses uv")
+            self.assertEqual(self.store.search("uv"), [])
+            self.assertEqual(self.store.outbox.pending(), 2)
+        finally:
+            release.set()
+            worker.join(5)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(self.store.search("uv"), [])
+        self.assertEqual(self.store.outbox.pending(), 1)

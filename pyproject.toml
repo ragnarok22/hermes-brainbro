@@ -54,4 +54,4 @@ show_missing = true
 allowed-unresolved-imports = ["agent.memory_provider"]
 
 [tool.ty.src]
-exclude = ["__init__.py"]
+exclude = ["__init__.py", "integration/brainbro_http_contract.py"]
