@@ -34,5 +34,5 @@ select = ["E4", "E7", "E9", "F", "I"]
 allowed-unresolved-imports = ["agent.memory_provider", "hermes_cli.config"]
 
 [tool.ty.src]
-# Hermes loads this entry point as a package under the plugin directory name.
-exclude = ["/__init__.py"]
+# Hermes supplies the package context for this directory-plugin entry point.
+exclude = ["__init__.py"]
