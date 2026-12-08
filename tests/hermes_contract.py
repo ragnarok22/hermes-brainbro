@@ -50,6 +50,8 @@ def serving(home: Path):
 @contextmanager
 def fake_brainbro():
     requests: list[tuple[str, str | None, str]] = []
+    writable: set[str] = set()
+    attempts: list[str] = []
 
     class MCP(BaseHTTPRequestHandler):
         def do_POST(self):
@@ -69,16 +71,42 @@ def fake_brainbro():
                 result = {"protocolVersion": "2025-11-25"}
             else:
                 assert method == "tools/call"
-                assert request["params"]["name"] == "memory_search"
-                assert request["params"]["arguments"]["collection_id"] == COLLECTIONS[profile]
-                note = {
-                    "id": "00000000-0000-0000-0000-000000000003",
-                    "kind": "note",
-                    "collections": [{"id": COLLECTIONS[profile]}],
-                    "title": f"{profile} note",
-                    "body": f"{profile} excerpt",
-                }
-                result = {"structuredContent": {"items": [note]}}
+                tool = request["params"]["name"]
+                arguments = request["params"]["arguments"]
+                assert arguments["collection_id"] == COLLECTIONS[profile]
+                match tool:
+                    case "memory_status":
+                        result = {
+                            "structuredContent": {
+                                "contract": 1,
+                                "collection_id": COLLECTIONS[profile],
+                                "writable": profile in writable,
+                            }
+                        }
+                    case "memory_apply":
+                        assert profile in writable and arguments["text"] == "Queued fixture"
+                        attempts.append(arguments["operation_id"])
+                        result = (
+                            {"isError": True, "content": [{"text": "private server error"}]}
+                            if len(attempts) == 1
+                            else {
+                                "structuredContent": {
+                                    "applied": True,
+                                    "id": "00000000-0000-0000-0000-000000000003",
+                                }
+                            }
+                        )
+                    case "memory_search":
+                        note = {
+                            "id": "00000000-0000-0000-0000-000000000003",
+                            "kind": "note",
+                            "collections": [{"id": COLLECTIONS[profile]}],
+                            "title": f"{profile} note",
+                            "body": f"{profile} excerpt",
+                        }
+                        result = {"structuredContent": {"items": [note]}}
+                    case _:
+                        raise AssertionError(f"Unexpected MCP tool: {tool}")
             self.send_response(200)
             self.send_header("Content-Type", "application/json")
             self.end_headers()
@@ -93,7 +121,7 @@ def fake_brainbro():
         thread = Thread(target=server.serve_forever, daemon=True)
         thread.start()
         try:
-            yield f"http://127.0.0.1:{server.server_port}", requests
+            yield f"http://127.0.0.1:{server.server_port}", requests, writable, attempts
         finally:
             server.shutdown()
             thread.join()
@@ -124,7 +152,7 @@ def install_from_git(source: Path, home: Path, revision: str) -> None:
             assert git(profile_home / "plugins/brainbro", "rev-parse", "HEAD") == revision
 
 
-def verify_profiles(home: Path, requests: list) -> None:
+def verify_profiles(home: Path, requests: list, writable: set, attempts: list) -> None:
     secrets = import_module("agent.secret_scope")
     memory_manager = import_module("agent.memory_manager").MemoryManager
     inject_tools = import_module("agent.memory_manager_tools").inject_memory_provider_tools
@@ -163,6 +191,7 @@ def verify_profiles(home: Path, requests: list) -> None:
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
                 assert provider.recall_status().count == 1
                 providers[profile] = provider
+                verify_desktop_sync(profile, provider, lookup_rpc, requests, writable, attempts)
         assert {call[:2] for call in requests} == {
             ("/alpha", "Bearer fake-alpha"),
             ("/beta", "Bearer fake-beta"),
@@ -195,6 +224,42 @@ def verify_profiles(home: Path, requests: list) -> None:
                 providers[profile].shutdown()
     finally:
         secrets.reset_multiplex_context(multiplex)
+
+
+def verify_desktop_sync(profile, provider, lookup, requests, writable, attempts):
+    def desktop(method, **params):
+        handler = lookup(f"plugin.brainbro.desktop.{method}")
+        assert callable(handler)
+        return handler({"profile": profile, **params}, session_id=None)
+
+    status = desktop("status")["status"]
+    assert status["connected"] and status["collection_verified"] and not status["server_writable"]
+    assert "collection_id" not in status and f"fake-{profile}" not in json.dumps(status)
+    before = len(requests)
+    assert desktop("retry_sync", profile="other", confirm=True)["code"] == "profile_scope"
+    assert desktop("retry_sync", confirm=1)["code"] == "confirmation_required"
+    assert len(requests) == before
+    if profile == "alpha":
+        assert desktop("retry_sync", confirm=True)["code"] == "recall_only"
+        assert len(requests) == before
+        return
+
+    provider.on_memory_write("add", "memory", "Queued fixture")
+    assert desktop("sync_status")["sync"]["pending"] == 1
+    assert len(requests) == before
+    assert desktop("retry_sync", confirm=True)["code"] == "read_only_token"
+    assert not attempts
+
+    writable.add(profile)
+    rejected = desktop("retry_sync", confirm=True)
+    assert rejected["success"] and not rejected["applied"]
+    assert rejected["sync"]["pending"] == 1
+    assert rejected["sync"]["last_sync_error"] == "tool_refused"
+    assert "private server error" not in json.dumps(rejected)
+    result = desktop("retry_sync", confirm=True)
+    assert result["success"] and result["applied"]
+    assert result["sync"]["pending"] == 0 and result["sync"]["last_sync_error"] is None
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
 
 
 def verify_native_config(home: Path, endpoint: str) -> None:
@@ -286,7 +351,10 @@ def verify_native_config(home: Path, endpoint: str) -> None:
 
 def main():
     source = Path(sys.argv[1]).resolve()
-    with TemporaryDirectory() as directory, fake_brainbro() as (endpoint, requests):
+    with (
+        TemporaryDirectory() as directory,
+        fake_brainbro() as (endpoint, requests, writable, attempts),
+    ):
         root = Path(directory)
         repo = root / "source"
         shutil.copytree(source, repo)
@@ -331,7 +399,7 @@ def main():
         ):
             install_from_git(repo, home, revision)
             verify_native_config(home, endpoint)
-            verify_profiles(home, requests)
+            verify_profiles(home, requests, writable, attempts)
     print("PASS: Hermes Git installers, native memory settings, Desktop RPC and profile isolation.")
 
 

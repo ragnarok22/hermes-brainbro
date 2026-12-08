@@ -51,22 +51,26 @@ class MemoryStore:
     def _call(self, name, arguments):
         return self.client.call(name, {"collection_id": self.settings.collection_id, **arguments})
 
-    def status(self):
+    def sync_status(self) -> dict:
+        """Read just the queue summary, including the current head's persisted error."""
         try:
             pending, last_error = self.outbox.sync_status()
         except BrainBroError:
-            pending, last_error = None, None
+            pending, last_error = None, ErrorCode.LOCAL_STATE_UNAVAILABLE.value
         if self._local_sync_failed:
             last_error = ErrorCode.LOCAL_STATE_UNAVAILABLE.value
-        local = {
+        return {
             "mode": self.settings.mode,
             "writes_enabled": self.writable,
-            "collection_id": self.settings.collection_id,
             "pending": pending,
             "local_queue_available": pending is not None,
             "last_sync_failed": last_error is not None,
             "last_sync_error": last_error,
         }
+
+    def status(self):
+        local = self.sync_status()
+        local["collection_id"] = self.settings.collection_id
         start = time.monotonic()
         try:
             remote = self._call("memory_status", {})
@@ -111,7 +115,7 @@ class MemoryStore:
             "authenticated": True,
             "collection_verified": True,
             "server_writable": remote["writable"],
-            "ready": pending is not None and (not self.writable or remote["writable"]),
+            "ready": local["local_queue_available"] and (not self.writable or remote["writable"]),
             "latency_ms": round((time.monotonic() - start) * 1000),
         }
 

@@ -90,6 +90,13 @@ Searches run only when submitted. The panel uses Hermes' profile-routed RPC for
 local and remote agents, clears results when the route changes, and keeps tokens
 on the backend.
 
+Use **Connection and sync** in the BrainBro panel, or **Settings → Plugins →
+BrainBro**, to test the selected agent’s saved settings and verify its
+collection permissions. **Refresh queue** checks pending operations and the
+last sync error without contacting BrainBro. In read-write mode with a writable
+collection token, **Retry sync** asks for confirmation and attempts one existing
+queued operation. The note browser itself is read-only.
+
 ## Updates
 
 For pinned Git installations, reinstall the reviewed release by full SHA:

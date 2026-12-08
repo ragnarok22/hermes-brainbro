@@ -13,10 +13,13 @@ def __getattr__(name):
 
 def register(ctx):
     """Register the provider and Desktop RPC from a Git or wheel installation."""
-    from .desktop import search_rpc
+    from .desktop import retry_sync_rpc, search_rpc, status_rpc, sync_status_rpc
     from .provider import BrainBroMemoryProvider
 
     ctx.register_memory_provider(BrainBroMemoryProvider())
     register_rpc = getattr(ctx, "register_rpc", None)
     if callable(register_rpc):
         register_rpc("desktop.search", search_rpc)
+        register_rpc("desktop.status", status_rpc)
+        register_rpc("desktop.sync_status", sync_status_rpc)
+        register_rpc("desktop.retry_sync", retry_sync_rpc)
