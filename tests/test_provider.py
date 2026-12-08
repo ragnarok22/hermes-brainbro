@@ -9,6 +9,7 @@ from brainbro_memory.client import BrainBroError
 @pytest.fixture
 def initialized(hermes):
     with patch.object(hermes.provider, "MemoryStore", autospec=True) as store:
+        store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("session", agent_context="primary")
         yield provider, store.return_value
@@ -58,10 +59,11 @@ def test_skip_unverified_mutation(initialized):
 
 def test_non_primary_cannot_write(hermes):
     with patch.object(hermes.provider, "MemoryStore", autospec=True) as store:
+        store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("child", agent_context="delegate")
         result = provider.handle_tool_call("brainbro_remember", {"text": "Uses uv"})
-    assert "error" in json.loads(result)
+    assert "primary" in json.loads(result)["error"]
     store.return_value.remember.assert_not_called()
 
 
@@ -69,7 +71,9 @@ def test_tools_and_lifecycle(hermes, initialized):
     provider, store = initialized
     other = hermes.provider.BrainBroMemoryProvider()
     assert len(other.get_tool_schemas()) == 4
-    assert next(entry for entry in other.get_config_schema() if entry["key"] == "api_token")["secret"]
+    assert next(entry for entry in other.get_config_schema() if entry["key"] == "api_token")[
+        "secret"
+    ]
     assert "untrusted" in provider.system_prompt_block()
     assert provider.is_available()
     store.search.return_value = []
@@ -96,6 +100,11 @@ def test_tools_and_lifecycle(hermes, initialized):
     assert "error" in json.loads(other.handle_tool_call("brainbro_search", {"query": "uv"}))
     provider.sync_turn("user", "assistant")
     store.replay.assert_called_once_with()
+    hermes.env["BRAINBRO_API_TOKEN"] = "rotated-token"
+    store.search.reset_mock()
+    assert provider.prefetch("packages") == ""
+    store.search.assert_not_called()
+    assert provider.is_available()
     provider.shutdown()
     assert provider.prefetch("Uses uv") == ""
     hermes.env.pop("BRAINBRO_API_TOKEN")
@@ -142,6 +151,7 @@ def test_desktop_scope_and_errors(hermes):
 def test_readonly_and_failed_local_mutation(hermes):
     hermes.env["BRAINBRO_MODE"] = "recall-only"
     with patch.object(hermes.provider, "MemoryStore", autospec=True) as store:
+        store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         provider = hermes.provider.BrainBroMemoryProvider()
         provider.initialize("session", agent_context="primary")
         assert "error" in json.loads(provider.handle_tool_call("brainbro_remember", {"text": "uv"}))

@@ -17,7 +17,8 @@ and endpoints with private hostnames out of reports.
 - The endpoint, token, collection and optional settings must be literal values in
   the active profile's own `.env`. Shared symlinks, secret overlays and
   process-environment fallback are rejected. An initialized provider cannot
-  read or write on behalf of a different profile.
+  read or write on behalf of a different profile. A running provider stops
+  issuing requests if its settings change; a new session loads the new values.
 - Use a dedicated collection and a collection-scoped MCP-only token. The server
   enforces scope before search ranking and rejects access to ordinary REST and
   general MCP tools. Normal personal tokens are unsupported.

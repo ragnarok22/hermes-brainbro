@@ -140,3 +140,30 @@ class StoreTests(unittest.TestCase):
         self.assertFalse(worker.is_alive())
         self.assertEqual(self.store.search("uv"), [])
         self.assertEqual(self.store.outbox.pending(), 1)
+
+
+    def test_status_unavailable_and_empty_query(self):
+        original = self.client.call
+
+        def unavailable(name, args):
+            if name == "memory_status":
+                raise BrainBroError("offline")
+            return original(name, args)
+
+        self.client.call = unavailable
+        self.assertFalse(self.store.status()["connected"])
+        self.assertEqual(self.store.search("   "), [])
+
+    def test_reject_invalid_memory(self):
+        with self.assertRaises(BrainBroError):
+            self.store.remember("memory", "")
+        with self.assertRaises(BrainBroError):
+            self.store.remember("unknown", "valid text")
+
+    def test_reject_invalid_search_result(self):
+        self.client.notes = [None]
+        with self.assertRaises(BrainBroError):
+            self.store.search("uv")
+        self.client.notes = [{"id": NOTE, "title": None, "body": "text"}]
+        with self.assertRaises(BrainBroError):
+            self.store.search("uv")

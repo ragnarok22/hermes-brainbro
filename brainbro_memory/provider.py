@@ -110,12 +110,14 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def _active_session(self) -> _Session | None:
         session = self._session
-        if session is not None:
-            try:
-                if active_profile_home() == session.home:
-                    return session
-            except ProfileError:
-                pass
+        if session is None:
+            return None
+        try:
+            home = active_profile_home()
+            if home == session.home and profile_settings(home) == session.store.settings:
+                return session
+        except ValueError:
+            pass
         return None
 
     def get_config_schema(self):

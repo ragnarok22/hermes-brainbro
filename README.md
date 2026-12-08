@@ -65,8 +65,8 @@ memory:
 ```
 
 Start a new session or restart the gateway after setup or credential changes.
-Each profile needs its own literal settings; shell exports, symlinked `.env`
-files, template references and shared overrides are rejected. Ask the agent to run `brainbro_status` to verify the remote contract, collection permission and pending writes. Do not enable `read-write` until the read-only smoke test passes.
+Each profile needs its own literal settings. Shell exports are ignored, and
+symlinked `.env` files, template references and shared overrides are rejected. Ask the agent to run `brainbro_status` to verify the remote contract, collection permission and pending writes. Do not enable `read-write` until the read-only smoke test passes.
 
 ## Hermes Desktop
 

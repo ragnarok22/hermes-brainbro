@@ -137,6 +137,12 @@ def verify_profiles(home: Path, requests: list) -> None:
 
                 provider = load_provider("brainbro")
                 assert provider and provider.name == "brainbro" and provider.is_available()
+                assert {tool["name"] for tool in provider.get_tool_schemas()} == {
+                    "brainbro_status",
+                    "brainbro_search",
+                    "brainbro_remember",
+                    "brainbro_forget",
+                }
                 provider.initialize(f"session-{profile}", agent_context="primary")
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
                 assert provider.recall_status().count == 1
@@ -164,6 +170,7 @@ def verify_profiles(home: Path, requests: list) -> None:
             search = lookup_rpc(RPC)
             assert not search({"profile": "beta", "query": "notes"}, session_id=None)["success"]
             assert not providers["beta"].is_available()
+            assert providers["beta"].prefetch("package managers") == ""
         assert len(requests) == before, "A refused profile made an MCP request"
         for profile, profile_home in (("alpha", alpha), ("beta", beta)):
             with serving(profile_home):
