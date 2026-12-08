@@ -45,9 +45,14 @@ discovery, the wheel also declares a Hermes memory-provider entry point.
 
 Requires the collection-scoped MCP contract v1 ([BrainBro backend PR #1](https://github.com/ragnarok22/brainbro/pull/1)). Create a disposable dedicated collection. A server administrator issues its credential with `python manage.py issue_memory_token USERNAME COLLECTION_UUID` (read-only by default; add `--write` only for explicitly authorized write tests). Normal personal tokens are unsupported. The provider uses POSIX file locking (Linux/macOS).
 
-Enter these values when selecting `brainbro` in `hermes memory setup`, or put
-them in the active profile's own `.env` (typically `~/.hermes/.env` or
-`~/.hermes/profiles/my-profile/.env`):
+In Hermes Desktop, open settings for the agent or profile you want to configure.
+Under **Memory**, select **BrainBro** as the provider and open **Full config…**.
+Enter the MCP endpoint, collection UUID and scoped token, then save. When editing
+an existing configuration, leave the token field blank to keep the current token.
+
+You can also select `brainbro` in `hermes memory setup`. Both setup paths use the
+profile's own `.env` (typically `~/.hermes/.env` or `~/.hermes/profiles/my-profile/.env`).
+To configure it by hand, add:
 
 ```dotenv
 BRAINBRO_MCP_URL=https://brainbro.example.com/api/mcp

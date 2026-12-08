@@ -1,0 +1,69 @@
+"""Native settings shown by Hermes Desktop for the BrainBro memory provider."""
+
+from plugins.memory.config_schema import (
+    KIND_NUMBER,
+    KIND_SECRET,
+    KIND_SELECT,
+    STORAGE_PROVIDER,
+    ProviderConfigSchema,
+    ProviderField,
+    ProviderFieldOption,
+)
+
+CONFIG_SCHEMA = ProviderConfigSchema(
+    name="brainbro",
+    label="BrainBro",
+    storage=STORAGE_PROVIDER,
+    docs_url="https://github.com/ragnarok22/hermes-brainbro#set-up-a-profile",
+    fields=(
+        ProviderField(
+            key="mcp_url",
+            label="MCP endpoint",
+            description="HTTPS is required except on loopback.",
+            placeholder="https://brainbro.example.com/api/mcp",
+            group="Connection",
+        ),
+        ProviderField(
+            key="collection_id",
+            label="Collection UUID",
+            description="The dedicated BrainBro collection for this Hermes profile.",
+            group="Connection",
+        ),
+        ProviderField(
+            key="api_token",
+            label="API token",
+            kind=KIND_SECRET,
+            description="Use a collection-scoped MCP token. Leave blank to keep the current token.",
+            group="Connection",
+            # The provider writes the token in the same .env update as the other fields.
+        ),
+        ProviderField(
+            key="mode",
+            label="Memory access",
+            kind=KIND_SELECT,
+            default="recall-only",
+            options=(
+                ProviderFieldOption("recall-only", "Recall only"),
+                ProviderFieldOption("read-write", "Read and write"),
+            ),
+            description="Read and write also requires a write-enabled collection token.",
+            group="Behavior",
+        ),
+        ProviderField(
+            key="timeout",
+            label="Request timeout",
+            kind=KIND_NUMBER,
+            default="3",
+            description="Seconds per request (0.25–15).",
+            group="Behavior",
+        ),
+        ProviderField(
+            key="recall_limit",
+            label="Recall limit",
+            kind=KIND_NUMBER,
+            default="5",
+            description="Maximum number of notes recalled per search (1–10).",
+            group="Behavior",
+        ),
+    ),
+)

@@ -1,4 +1,4 @@
-"""Exercise Hermes' Git Market installers, memory discovery and Desktop RPC."""
+"""Exercise Hermes' Git installers, memory discovery, native config and Desktop RPC."""
 
 import json
 import os
@@ -15,6 +15,13 @@ from types import SimpleNamespace
 from unittest.mock import patch
 
 RPC = "plugin.brainbro.desktop.search"
+CONFIG_URL = "/api/memory/providers/brainbro/config"
+OTHER_ENV = (
+    "# Unrelated settings\n"
+    "OTHER_VALUE='first line\n"
+    "BRAINBRO_RECALL_LIMIT=part of the unrelated value\n"
+    "last line'\n"
+)
 COLLECTIONS = {
     "alpha": "00000000-0000-0000-0000-000000000001",
     "beta": "00000000-0000-0000-0000-000000000002",
@@ -188,6 +195,93 @@ def verify_profiles(home: Path, requests: list) -> None:
         secrets.reset_multiplex_context(multiplex)
 
 
+def verify_native_config(home: Path, endpoint: str) -> None:
+    fastapi = import_module("fastapi")
+    router = import_module("hermes_cli.web_routers.memory_providers").router
+    app = fastapi.FastAPI()
+    app.include_router(router)
+    test_client = import_module("starlette.testclient").TestClient
+    load_provider = import_module("plugins.memory").load_memory_provider
+    alpha_env = home / "profiles/alpha/.env"
+    beta = home / "profiles/beta"
+    beta_env = beta / ".env"
+    alpha_original = alpha_env.read_bytes()
+    alpha = {"surface": "declared", "profile": "alpha"}
+    beta_params = {"surface": "declared", "profile": "beta"}
+
+    with test_client(app) as client:
+        response = client.get(CONFIG_URL, params=alpha)
+        assert response.status_code == 200, response.text
+        fields = {field["key"]: field for field in response.json()["fields"]}
+        assert fields["mcp_url"]["value"] == f"{endpoint}/alpha"
+        assert fields["mode"]["value"] == "recall-only"
+        assert fields["api_token"]["is_set"] and fields["api_token"]["value"] == ""
+        assert "fake-alpha" not in response.text
+        with serving(alpha_env.parent):
+            wizard = load_provider("brainbro").get_config_schema()
+        assert fields.keys() == {field["key"] for field in wizard}
+        assert all(
+            fields[field["key"]]["value"] == field["default"]
+            for field in wizard
+            if "default" in field
+        )
+
+        response = client.get(CONFIG_URL, params=beta_params)
+        assert response.status_code == 200, response.text
+        fields = {field["key"]: field for field in response.json()["fields"]}
+        assert not fields["api_token"]["is_set"] and not fields["mcp_url"]["is_set"]
+        original_config = (beta / "config.yaml").read_bytes()
+        response = client.put(CONFIG_URL, params=beta_params, json={"values": {"timeout": "4"}})
+        assert response.status_code == 400, response.text
+        assert beta_env.read_text() == OTHER_ENV
+        assert (beta / "config.yaml").read_bytes() == original_config
+
+        values = {
+            "mcp_url": f"{endpoint}/beta",
+            "collection_id": COLLECTIONS["beta"],
+            "api_token": "initial-token",
+            "mode": "read-write",
+            "timeout": 0.5,
+            "recall_limit": 6,
+        }
+        response = client.put(CONFIG_URL, params=beta_params, json={"values": values})
+        assert response.status_code == 200, response.text
+        with serving(beta):
+            config = import_module("hermes_cli.config")
+            assert config.load_config()["memory"]["provider"] == "brainbro"
+            assert load_provider("brainbro").is_available()
+
+        # Update an already-configured profile. An invalid number must not
+        # rotate the token; a blank token must leave the saved one intact.
+        before = beta_env.read_bytes()
+        response = client.put(
+            CONFIG_URL,
+            params=beta_params,
+            json={"values": {"api_token": "new-token", "recall_limit": 1.5}},
+        )
+        assert response.status_code == 400, response.text
+        assert beta_env.read_bytes() == before
+        response = client.put(
+            CONFIG_URL, params=beta_params, json={"values": {"api_token": "", "recall_limit": ""}}
+        )
+        assert response.status_code == 200, response.text
+        with serving(beta):
+            assert config.load_env()["BRAINBRO_API_TOKEN"] == "initial-token"
+        response = client.put(
+            CONFIG_URL, params=beta_params, json={"values": {"api_token": "fake-beta"}}
+        )
+        assert response.status_code == 200, response.text
+        response = client.get(CONFIG_URL, params=beta_params)
+        assert response.status_code == 200, response.text
+        assert "fake-beta" not in response.text
+        fields = {field["key"]: field for field in response.json()["fields"]}
+        assert fields["recall_limit"]["value"] == "5" and not fields["recall_limit"]["is_set"]
+        assert fields["timeout"]["value"] == "0.5"
+        assert fields["api_token"]["is_set"] and fields["api_token"]["value"] == ""
+        assert beta_env.read_text().startswith(OTHER_ENV)
+        assert alpha_env.read_bytes() == alpha_original
+
+
 def main():
     source = Path(sys.argv[1]).resolve()
     with TemporaryDirectory() as directory, fake_brainbro() as (endpoint, requests):
@@ -212,13 +306,16 @@ def main():
         for profile, collection in COLLECTIONS.items():
             profile_home = home / "profiles" / profile
             profile_home.mkdir(parents=True)
-            (profile_home / ".env").write_text(
-                f"BRAINBRO_MCP_URL={endpoint}/{profile}\n"
-                f"BRAINBRO_API_TOKEN=fake-{profile}\n"
-                f"BRAINBRO_COLLECTION_ID={collection}\n"
-                + ("BRAINBRO_MODE=read-write\n" if profile == "beta" else "")
-            )
-            (profile_home / "config.yaml").write_text("memory:\n  provider: brainbro\n")
+            if profile == "alpha":
+                (profile_home / ".env").write_text(
+                    f"BRAINBRO_MCP_URL={endpoint}/{profile}\n"
+                    f"BRAINBRO_API_TOKEN=fake-{profile}\n"
+                    f"BRAINBRO_COLLECTION_ID={collection}\n"
+                )
+                (profile_home / "config.yaml").write_text("memory:\n  provider: brainbro\n")
+            else:
+                (profile_home / ".env").write_text(OTHER_ENV)
+                (profile_home / "config.yaml").write_text("{}\n")
 
         # The real Market Git paths read this disposable repository, even for an unpublished PR.
         with patch.dict(
@@ -231,8 +328,9 @@ def main():
             },
         ):
             install_from_git(repo, home, revision)
+            verify_native_config(home, endpoint)
             verify_profiles(home, requests)
-    print("PASS: real Hermes Git installers, memory loader, Desktop RPC and profile isolation.")
+    print("PASS: Hermes Git installers, native memory settings, Desktop RPC and profile isolation.")
 
 
 if __name__ == "__main__":

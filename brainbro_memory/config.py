@@ -23,7 +23,11 @@ class Settings:
             raise ValueError(
                 "Configure BRAINBRO_MCP_URL, BRAINBRO_API_TOKEN and BRAINBRO_COLLECTION_ID."
             )
-        parsed = urlsplit(url)
+        try:
+            parsed = urlsplit(url)
+            _ = parsed.port  # Validate an explicit port before the client uses it.
+        except ValueError:
+            raise ValueError("Invalid BrainBro MCP endpoint.") from None
         loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         if (
             not parsed.hostname
@@ -37,14 +41,23 @@ class Settings:
             raise ValueError("Use an HTTPS MCP endpoint (HTTP is allowed only on loopback).")
         if any(ord(char) < 33 or ord(char) > 126 for char in token):
             raise ValueError("Invalid BrainBro token.")
-        timeout = float(read("BRAINBRO_TIMEOUT") or "3")
-        limit = int(read("BRAINBRO_RECALL_LIMIT") or "5")
-        if not 0.25 <= timeout <= 15 or not 1 <= limit <= 10:
-            raise ValueError("Timeout must be 0.25–15 seconds; recall limit must be 1–10.")
+        try:
+            timeout = float(read("BRAINBRO_TIMEOUT") or "3")
+            limit = int(read("BRAINBRO_RECALL_LIMIT") or "5")
+            if not 0.25 <= timeout <= 15 or not 1 <= limit <= 10:
+                raise ValueError
+        except ValueError:
+            raise ValueError(
+                "Timeout must be 0.25–15 seconds; recall limit must be a whole number from 1 to 10."
+            ) from None
         mode = (read("BRAINBRO_MODE") or "recall-only").strip()
         if mode not in {"recall-only", "read-write"}:
             raise ValueError("Invalid BrainBro mode.")
-        return cls(url, token, str(UUID(collection)), timeout, limit, mode)
+        try:
+            collection_id = str(UUID(collection))
+        except ValueError:
+            raise ValueError("Invalid BrainBro collection UUID.") from None
+        return cls(url, token, collection_id, timeout, limit, mode)
 
 
 def schema():

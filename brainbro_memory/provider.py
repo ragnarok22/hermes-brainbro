@@ -13,7 +13,13 @@ from agent.memory_provider import MemoryProvider, RecallStatus, is_trivial_promp
 
 from .client import BrainBroClient, BrainBroError
 from .config import schema
-from .profile import ProfileError, active_profile_home, profile_settings
+from .profile import (
+    ProfileError,
+    active_profile_home,
+    profile_settings,
+    read_profile_config,
+    write_profile_config,
+)
 from .store import MemoryStore
 
 logger = logging.getLogger(__name__)
@@ -131,6 +137,12 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def get_config_schema(self):
         return schema()
+
+    def read_config_fields(self, hermes_home: str) -> dict:
+        return read_profile_config(hermes_home)
+
+    def write_config_fields(self, values: dict, hermes_home: str) -> None:
+        write_profile_config(values, hermes_home)
 
     def system_prompt_block(self):
         session = self._active_session()
