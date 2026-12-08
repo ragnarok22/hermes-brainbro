@@ -2,7 +2,9 @@
   "name": "hermes-brainbro-desktop",
   "private": true,
   "type": "module",
-  "engines": { "node": ">=24.15.0" },
+  "engines": {
+    "node": ">=24.15.0"
+  },
   "scripts": {
     "build": "node build.mjs",
     "check:bundle": "node build.mjs --check",
@@ -21,7 +23,7 @@
     "jsdom": "31.0.1",
     "react": "19.3.1",
     "react-dom": "19.3.1",
-    "typescript": "5.9.3",
+    "typescript": "^6.0.3",
     "vitest": "5.1.2"
   }
 }

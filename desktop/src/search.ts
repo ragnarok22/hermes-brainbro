@@ -1,5 +1,5 @@
-import { host, type ProfileRoute } from '@hermes/plugin-sdk'
-import { routeKey } from './agents'
+import type { ProfileRoute } from '@hermes/plugin-sdk'
+import { AgentRouteChanged, requestAgent } from './rpc'
 
 export type Note = { id: string; title: string; body: string }
 type SearchResponse =
@@ -101,22 +101,19 @@ export async function searchAgent(
   current: () => boolean,
 ): Promise<SearchState | undefined> {
   try {
-    const routes = await host.profileRoutes()
-    if (!current()) return
-    const key = routeKey(route)
-    const registered = routes.find((item) => routeKey(item) === key)
-    if (!registered) return changedRoute
-    const response = await host.requestProfile<SearchResponse>(
-      registered,
-      'plugin.brainbro.desktop.search',
-      { profile: registered.targetProfile, query },
-      90000,
-      { spawnPriority: 'foreground' },
+    const response = await requestAgent<SearchResponse>(
+      route,
+      'search',
+      { query },
+      current,
     )
+    if (!response) return
     return response.success
       ? { type: 'results', items: response.items }
       : brainBroError(response)
   } catch (error) {
-    return gatewayError(error)
+    return error instanceof AgentRouteChanged
+      ? changedRoute
+      : gatewayError(error)
   }
 }

@@ -58,7 +58,9 @@ test('uses the registered route and clears private results on agent change', asy
     true,
   )
   await choose('Work server · Remote')
-  expect(screen.getByText('desk · Work server · Remote')).toBeTruthy()
+  expect(
+    screen.getAllByText('desk · Work server · Remote').length,
+  ).toBeGreaterThan(0)
   expect(host.requestProfile).not.toHaveBeenCalled()
   search()
   expect(await screen.findByText('Private excerpt')).toBeTruthy()
@@ -92,6 +94,33 @@ test('discards a response that arrives after a gateway activation change', async
     })
   })
   expect(screen.queryByText('Stale body')).toBeNull()
+})
+
+test('revalidates the selected agent and clears private notes when the gateway changes', async () => {
+  host.requestProfile.mockResolvedValue({
+    success: true,
+    items: [{ id: 'note', title: 'Saved fact', body: 'Private excerpt' }],
+  })
+  const { rerender } = render(<App />)
+  await choose('This device')
+  search()
+  expect(await screen.findByText('Private excerpt')).toBeTruthy()
+
+  gatewayActivationEpoch.mockReturnValue(1)
+  rerender(<App />)
+  expect(screen.queryByText('Private excerpt')).toBeNull()
+  expect(
+    await screen.findByRole('button', { name: 'Test connection' }),
+  ).toBeTruthy()
+  expect(host.requestProfile).toHaveBeenCalledOnce()
+
+  host.profileRoutes.mockResolvedValue([second])
+  gatewayActivationEpoch.mockReturnValue(2)
+  rerender(<App />)
+  await screen.findByRole('group', { name: 'Work server · Remote' })
+  expect((screen.getByRole('searchbox') as HTMLInputElement).disabled).toBe(
+    true,
+  )
 })
 
 test('changing agents while a search is pending discards its results', async () => {
@@ -158,4 +187,52 @@ test('shows setup guidance for older agent backends and never renders gateway er
     await screen.findByText('BrainBro search is unavailable on this agent'),
   ).toBeTruthy()
   expect(screen.queryByText(/private gateway detail/)).toBeNull()
+})
+
+test('connection settings report queue status and only retry on explicit confirmation', async () => {
+  const diagnostics = {
+    writes_enabled: true,
+    pending: 1,
+    last_sync_error: 'tool_refused',
+  }
+  host.requestProfile
+    .mockResolvedValueOnce({
+      success: true,
+      sync: diagnostics,
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      status: { ...diagnostics, connected: true, server_writable: true },
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      applied: true,
+      sync: { ...diagnostics, pending: 0, last_sync_error: null },
+    })
+
+  render(<App view="connection" />)
+  await choose('Work server · Remote')
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh queue' }))
+  expect(
+    await screen.findByText(
+      'BrainBro refused the operation for this collection.',
+    ),
+  ).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull()
+  fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+  await screen.findByText('Connected')
+  fireEvent.click(screen.getByRole('button', { name: 'Retry sync' }))
+  expect(host.requestProfile.mock.calls.map((call) => call[1])).toEqual([
+    'plugin.brainbro.desktop.sync_status',
+    'plugin.brainbro.desktop.status',
+  ])
+  fireEvent.click(screen.getByRole('button', { name: 'Retry one operation' }))
+  expect(await screen.findByText('One pending operation synced.')).toBeTruthy()
+  expect(host.requestProfile).toHaveBeenLastCalledWith(
+    second,
+    'plugin.brainbro.desktop.retry_sync',
+    { profile: 'beta', confirm: true },
+    90000,
+    { spawnPriority: 'foreground' },
+  )
 })

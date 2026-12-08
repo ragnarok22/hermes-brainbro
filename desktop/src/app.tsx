@@ -11,19 +11,25 @@ import {
 } from '@hermes/plugin-sdk'
 import {
   type FormEvent,
+  type Dispatch,
+  type SetStateAction,
   useEffect,
   useId,
   useLayoutEffect,
   useRef,
   useState,
 } from 'react'
-import { type AgentRoster, agentGroups } from './agents'
+import { type AgentRoster, agentGroups, routeKey } from './agents'
+import { Diagnostics } from './diagnostics'
 import { type Note, type SearchState, searchAgent } from './search'
 import { notebookStyles } from './styles'
 
-export function App() {
+type View = 'notes' | 'connection'
+
+export function App({ view = 'notes' }: { view?: View }) {
   const epoch = useGatewayActivationEpoch()
   const [attempt, setAttempt] = useState(0)
+  const [selected, setSelected] = useState('')
 
   return (
     <>
@@ -32,6 +38,9 @@ export function App() {
         <Notebook
           key={`${epoch}:${attempt}`}
           epoch={epoch}
+          view={view}
+          selected={selected}
+          setSelected={setSelected}
           reload={() => setAttempt((value) => value + 1)}
         />
       </ScrollArea>
@@ -39,11 +48,22 @@ export function App() {
   )
 }
 
-function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
+function Notebook({
+  epoch,
+  reload,
+  view,
+  selected,
+  setSelected,
+}: {
+  epoch: number
+  reload: () => void
+  view: View
+  selected: string
+  setSelected: Dispatch<SetStateAction<string>>
+}) {
   const [routes, setRoutes] = useState<ProfileRoute[] | null>(null)
   const [rosterFailed, setRosterFailed] = useState(false)
   const [metadata, setMetadata] = useState<AgentRoster>()
-  const [selected, setSelected] = useState('')
   const groups = routes ? agentGroups(routes, metadata) : []
   const agent = groups
     .flatMap((group) => group.agents)
@@ -62,7 +82,13 @@ function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
     const current = () => mounted && gatewayActivationEpoch() === epoch
     host.profileRoutes().then(
       (items) => {
-        if (current()) setRoutes(items)
+        if (!current()) return
+        setRoutes(items)
+        // A gateway change invalidates notes, but the user's explicit choice
+        // remains usable if the same route is still in the registry.
+        setSelected((key) =>
+          items.some((item) => routeKey(item) === key) ? key : '',
+        )
       },
       () => {
         if (current()) setRosterFailed(true)
@@ -78,7 +104,7 @@ function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
     return () => {
       mounted = false
     }
-  }, [epoch])
+  }, [epoch, setSelected])
 
   return (
     <div className="bb-notebook">
@@ -86,7 +112,9 @@ function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
         <div className="bb-notebook-brand">
           <Codicon name="notebook" size={18} />
           <strong>BrainBro</strong>
-          <Badge variant="outline">Read only</Badge>
+          {view === 'notes' ? (
+            <Badge variant="outline">Notes are read only</Badge>
+          ) : null}
         </div>
         <div className="bb-notebook-agents">
           <label className="bb-notebook-picker">
@@ -129,14 +157,31 @@ function Notebook({ epoch, reload }: { epoch: number; reload: () => void }) {
           list.
         </p>
       ) : null}
-      <Search
-        key={agent?.key ?? 'no-agent'}
-        route={agent?.route}
-        epoch={epoch}
-        label={agent?.label}
-        guidance={guidance}
-        reload={reload}
-      />
+      {view === 'notes' ? (
+        <Search
+          key={`search:${agent?.key ?? 'no-agent'}`}
+          route={agent?.route}
+          epoch={epoch}
+          label={agent?.label}
+          guidance={guidance}
+          reload={reload}
+        />
+      ) : null}
+      {agent ? (
+        <Diagnostics
+          key={`diagnostics:${agent.key}`}
+          route={agent.route}
+          epoch={epoch}
+          label={agent.label}
+        />
+      ) : view === 'connection' ? (
+        <div className="bb-notebook-page">
+          <section className="bb-notebook-state">
+            <h2>Connection and sync</h2>
+            <p>{guidance}</p>
+          </section>
+        </div>
+      ) : null}
     </div>
   )
 }

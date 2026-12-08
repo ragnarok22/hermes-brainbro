@@ -11,6 +11,12 @@ declare module '@hermes/plugin-sdk' {
   }
 
   export interface PluginContext {
+    registerSettingsPage?(page: {
+      id: string
+      title: string
+      icon?: string
+      render: () => ReactNode
+    }): () => void
     registerMany(
       contributions: Array<{
         id: string
@@ -45,6 +51,14 @@ declare module '@hermes/plugin-sdk' {
   export const Badge: ComponentType<
     ComponentProps<'span'> & { variant?: 'outline' }
   >
+  export const ConfirmDialog: ComponentType<{
+    open: boolean
+    onClose: () => void
+    onConfirm: () => Promise<void>
+    title: string
+    description: string
+    confirmLabel: string
+  }>
   export const Input: ComponentType<ComponentProps<'input'>>
   export const ScrollArea: ComponentType<ComponentProps<'div'>>
   export const Codicon: ComponentType<{

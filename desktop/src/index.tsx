@@ -12,6 +12,12 @@ export default {
   name: 'BrainBro',
   defaultEnabled: false,
   register(ctx: PluginContext) {
+    ctx.registerSettingsPage?.({
+      id: 'connection',
+      title: 'BrainBro',
+      icon: 'notebook',
+      render: () => <App view="connection" />,
+    })
     ctx.registerMany([
       {
         id: 'page',

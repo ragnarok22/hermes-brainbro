@@ -156,6 +156,20 @@ export const notebookStyles = `
   .bb-notebook-roster-error { margin: .75rem 1rem 0; }
   .bb-notebook-state button { margin-top: .75rem; }
 
+  .bb-notebook-diagnostics { padding-block-start: 0; }
+  .bb-notebook-bar + .bb-notebook-diagnostics { padding-block-start: 1rem; }
+  .bb-notebook-diagnostic-summary { display: grid; gap: .375rem; margin: 1rem 0 0; }
+  .bb-notebook-diagnostic-summary div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 1rem;
+    font-size: .875rem;
+  }
+  .bb-notebook-diagnostic-summary dt { color: var(--bb-muted); }
+  .bb-notebook-diagnostic-summary dd { margin: 0; }
+  .bb-notebook-diagnostic-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
   .bb-notebook-state h2,
   .bb-notebook-results-heading {
     margin: 0;

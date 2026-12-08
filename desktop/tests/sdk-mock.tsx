@@ -22,3 +22,23 @@ export const Badge = ({
 export const Input = (props: ComponentProps<'input'>) => <input {...props} />
 export const ScrollArea = (props: ComponentProps<'div'>) => <div {...props} />
 export const Codicon = () => null
+
+export function ConfirmDialog({
+  title,
+  onConfirm,
+  confirmLabel,
+  onClose,
+}: {
+  title: string
+  onConfirm: () => Promise<void>
+  confirmLabel: string
+  onClose: () => void
+}) {
+  return (
+    <div role="dialog" aria-label={title}>
+      <button type="button" onClick={() => void onConfirm().then(onClose)}>
+        {confirmLabel}
+      </button>
+    </div>
+  )
+}

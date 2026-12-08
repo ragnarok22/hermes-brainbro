@@ -9,9 +9,9 @@ import {
 // src/app.tsx
 import {
   Badge,
-  Button,
+  Button as Button2,
   Codicon,
-  gatewayActivationEpoch,
+  gatewayActivationEpoch as gatewayActivationEpoch2,
   host as host2,
   Input,
   ScrollArea,
@@ -19,10 +19,10 @@ import {
 } from "@hermes/plugin-sdk";
 import {
   useEffect,
-  useId,
-  useLayoutEffect,
-  useRef,
-  useState
+  useId as useId2,
+  useLayoutEffect as useLayoutEffect2,
+  useRef as useRef2,
+  useState as useState2
 } from "react";
 
 // src/agents.ts
@@ -80,8 +80,207 @@ function agentGroups(routes, metadata) {
   return [...groups.values()];
 }
 
-// src/search.ts
+// src/diagnostics.tsx
+import {
+  Button,
+  ConfirmDialog,
+  gatewayActivationEpoch
+} from "@hermes/plugin-sdk";
+import { useId, useLayoutEffect, useRef, useState } from "react";
+
+// src/rpc.ts
 import { host } from "@hermes/plugin-sdk";
+var AgentRouteChanged = class extends Error {
+};
+async function requestAgent(route, method, params, current) {
+  const routes = await host.profileRoutes();
+  if (!current()) return;
+  const key = routeKey(route);
+  const registered = routes.find((item) => routeKey(item) === key);
+  if (!registered) throw new AgentRouteChanged();
+  return host.requestProfile(
+    registered,
+    `plugin.brainbro.desktop.${method}`,
+    { ...params, profile: registered.targetProfile },
+    9e4,
+    { spawnPriority: "foreground" }
+  );
+}
+
+// src/diagnostics.tsx
+import { jsx, jsxs } from "react/jsx-runtime";
+var errors = {
+  profile_scope: "Could not verify this agent. Reload the agent list and try again.",
+  configuration: "Configure BrainBro under this agent\u2019s Memory settings, save, and test again.",
+  local_state_unavailable: "The agent\u2019s local BrainBro queue is unavailable.",
+  connection_unverified: "Test the connection and check collection access before retrying.",
+  recall_only: "This agent is set to recall only.",
+  read_only_token: "The collection token is read only.",
+  configuration_changed: "BrainBro\u2019s saved settings changed. Test the connection again.",
+  connection_failed: "Could not connect to BrainBro.",
+  authentication_rejected: "BrainBro rejected the token.",
+  access_denied: "Access to BrainBro was denied.",
+  server_error: "BrainBro returned a server error.",
+  tool_refused: "BrainBro refused the operation for this collection.",
+  collection_mismatch: "BrainBro returned a different collection.",
+  invalid_response: "BrainBro returned an unsupported response."
+};
+function describeError(code, fallback) {
+  return code && Object.hasOwn(errors, code) ? errors[code] : fallback;
+}
+function Diagnostics({
+  route,
+  epoch,
+  label
+}) {
+  const headingId = useId();
+  const active = useRef(false);
+  const [connection, setConnection] = useState(null);
+  const [sync, setSync] = useState(null);
+  const [pending, setPending] = useState(null);
+  const [confirm, setConfirm] = useState(false);
+  const [feedback, setFeedback] = useState();
+  const canRetry = connection?.connected && connection.server_writable && sync?.writes_enabled && sync.pending !== null && sync.pending > 0;
+  useLayoutEffect(() => {
+    active.current = true;
+    return () => {
+      active.current = false;
+    };
+  }, []);
+  async function run(action) {
+    const current = () => active.current && epoch === gatewayActivationEpoch();
+    if (pending || !current()) return;
+    setPending(action);
+    setFeedback(void 0);
+    if (action === "status") setConnection(null);
+    try {
+      const result = await requestAgent(
+        route,
+        action,
+        action === "retry_sync" ? { confirm: true } : {},
+        current
+      );
+      if (!result || !current()) return;
+      if (!result.success) {
+        if (action === "retry_sync") setConnection(null);
+        setFeedback({
+          error: true,
+          text: describeError(
+            result.code,
+            "BrainBro couldn\u2019t complete this action."
+          )
+        });
+      } else if ("status" in result) {
+        setConnection(result.status);
+        setSync(result.status);
+      } else {
+        setSync(result.sync);
+        if (action === "retry_sync") {
+          setFeedback({
+            error: false,
+            text: result.applied ? "One pending operation synced." : "No operation was applied. Check the queue below."
+          });
+        }
+      }
+    } catch (error) {
+      if (!current()) return;
+      const text = error instanceof AgentRouteChanged ? errors.profile_scope : "Couldn\u2019t reach BrainBro diagnostics. Check the gateway and make sure its BrainBro plugin is up to date.";
+      setFeedback({ error: true, text });
+    } finally {
+      if (current()) setPending(null);
+    }
+  }
+  return /* @__PURE__ */ jsxs("div", { className: "bb-notebook-page bb-notebook-diagnostics", children: [
+    /* @__PURE__ */ jsxs("section", { className: "bb-notebook-state", "aria-labelledby": headingId, children: [
+      /* @__PURE__ */ jsx("h2", { id: headingId, children: "Connection and sync" }),
+      /* @__PURE__ */ jsxs("p", { children: [
+        "Check the saved BrainBro configuration for ",
+        /* @__PURE__ */ jsx("strong", { children: label }),
+        "."
+      ] }),
+      /* @__PURE__ */ jsx(DiagnosticSummary, { connection, sync }),
+      /* @__PURE__ */ jsxs("div", { className: "bb-notebook-diagnostic-actions", children: [
+        /* @__PURE__ */ jsx(
+          Button,
+          {
+            type: "button",
+            variant: "outline",
+            disabled: !!pending,
+            onClick: () => void run("status"),
+            children: pending === "status" ? "Testing connection\u2026" : "Test connection"
+          }
+        ),
+        /* @__PURE__ */ jsx(
+          Button,
+          {
+            type: "button",
+            variant: "outline",
+            disabled: !!pending,
+            onClick: () => void run("sync_status"),
+            children: pending === "sync_status" ? "Refreshing queue\u2026" : "Refresh queue"
+          }
+        ),
+        canRetry ? /* @__PURE__ */ jsx(
+          Button,
+          {
+            type: "button",
+            variant: "outline",
+            disabled: !!pending,
+            onClick: () => setConfirm(true),
+            children: "Retry sync"
+          }
+        ) : null
+      ] }),
+      feedback ? /* @__PURE__ */ jsx("p", { role: feedback.error ? "alert" : "status", children: feedback.text }) : null
+    ] }),
+    confirm ? /* @__PURE__ */ jsx(
+      ConfirmDialog,
+      {
+        open: true,
+        onClose: () => setConfirm(false),
+        onConfirm: () => run("retry_sync"),
+        title: "Retry the next pending operation?",
+        description: `This sends one operation already queued for ${label} to BrainBro.`,
+        confirmLabel: "Retry one operation"
+      }
+    ) : null
+  ] });
+}
+function DiagnosticSummary({
+  connection,
+  sync
+}) {
+  const connectionLabel = connection ? connection.connected ? "Connected" : describeError(connection.error_code, "Couldn\u2019t verify the connection.") : "Not tested";
+  const permission = connection?.server_writable == null ? "Unverified" : connection.server_writable ? "Read and write" : "Read only";
+  const lastError = sync?.last_sync_error ? describeError(
+    sync.last_sync_error,
+    "The last sync attempt did not complete."
+  ) : "None recorded";
+  return /* @__PURE__ */ jsxs("dl", { className: "bb-notebook-diagnostic-summary", children: [
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("dt", { children: "Connection" }),
+      /* @__PURE__ */ jsx("dd", { children: connectionLabel })
+    ] }),
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("dt", { children: "Collection permission" }),
+      /* @__PURE__ */ jsx("dd", { children: permission })
+    ] }),
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("dt", { children: "Profile mode" }),
+      /* @__PURE__ */ jsx("dd", { children: sync ? sync.writes_enabled ? "Read and write" : "Recall only" : "Unknown" })
+    ] }),
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("dt", { children: "Pending operations" }),
+      /* @__PURE__ */ jsx("dd", { children: sync ? sync.pending ?? "Queue unavailable" : "Unknown" })
+    ] }),
+    /* @__PURE__ */ jsxs("div", { children: [
+      /* @__PURE__ */ jsx("dt", { children: "Last sync error" }),
+      /* @__PURE__ */ jsx("dd", { children: sync ? lastError : "Unknown" })
+    ] })
+  ] });
+}
+
+// src/search.ts
 var changedRoute = {
   type: "error",
   title: "Couldn\u2019t verify the selected agent",
@@ -146,21 +345,16 @@ function gatewayError(error) {
 }
 async function searchAgent(route, query, current) {
   try {
-    const routes = await host.profileRoutes();
-    if (!current()) return;
-    const key = routeKey(route);
-    const registered = routes.find((item) => routeKey(item) === key);
-    if (!registered) return changedRoute;
-    const response = await host.requestProfile(
-      registered,
-      "plugin.brainbro.desktop.search",
-      { profile: registered.targetProfile, query },
-      9e4,
-      { spawnPriority: "foreground" }
+    const response = await requestAgent(
+      route,
+      "search",
+      { query },
+      current
     );
+    if (!response) return;
     return response.success ? { type: "results", items: response.items } : brainBroError(response);
   } catch (error) {
-    return gatewayError(error);
+    return error instanceof AgentRouteChanged ? changedRoute : gatewayError(error);
   }
 }
 
@@ -322,6 +516,20 @@ var notebookStyles = `
   .bb-notebook-roster-error { margin: .75rem 1rem 0; }
   .bb-notebook-state button { margin-top: .75rem; }
 
+  .bb-notebook-diagnostics { padding-block-start: 0; }
+  .bb-notebook-bar + .bb-notebook-diagnostics { padding-block-start: 1rem; }
+  .bb-notebook-diagnostic-summary { display: grid; gap: .375rem; margin: 1rem 0 0; }
+  .bb-notebook-diagnostic-summary div {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: space-between;
+    column-gap: 1rem;
+    font-size: .875rem;
+  }
+  .bb-notebook-diagnostic-summary dt { color: var(--bb-muted); }
+  .bb-notebook-diagnostic-summary dd { margin: 0; }
+  .bb-notebook-diagnostic-actions { display: flex; flex-wrap: wrap; gap: .5rem; }
+
   .bb-notebook-state h2,
   .bb-notebook-results-heading {
     margin: 0;
@@ -379,37 +587,50 @@ var notebookStyles = `
 `;
 
 // src/app.tsx
-import { Fragment, jsx, jsxs } from "react/jsx-runtime";
-function App() {
+import { Fragment, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
+function App({ view = "notes" }) {
   const epoch = useGatewayActivationEpoch();
-  const [attempt, setAttempt] = useState(0);
-  return /* @__PURE__ */ jsxs(Fragment, { children: [
-    /* @__PURE__ */ jsx("style", { children: notebookStyles }),
-    /* @__PURE__ */ jsx(ScrollArea, { className: "h-full min-h-0 w-full", children: /* @__PURE__ */ jsx(
+  const [attempt, setAttempt] = useState2(0);
+  const [selected, setSelected] = useState2("");
+  return /* @__PURE__ */ jsxs2(Fragment, { children: [
+    /* @__PURE__ */ jsx2("style", { children: notebookStyles }),
+    /* @__PURE__ */ jsx2(ScrollArea, { className: "h-full min-h-0 w-full", children: /* @__PURE__ */ jsx2(
       Notebook,
       {
         epoch,
+        view,
+        selected,
+        setSelected,
         reload: () => setAttempt((value) => value + 1)
       },
       `${epoch}:${attempt}`
     ) })
   ] });
 }
-function Notebook({ epoch, reload }) {
-  const [routes, setRoutes] = useState(null);
-  const [rosterFailed, setRosterFailed] = useState(false);
-  const [metadata, setMetadata] = useState();
-  const [selected, setSelected] = useState("");
+function Notebook({
+  epoch,
+  reload,
+  view,
+  selected,
+  setSelected
+}) {
+  const [routes, setRoutes] = useState2(null);
+  const [rosterFailed, setRosterFailed] = useState2(false);
+  const [metadata, setMetadata] = useState2();
   const groups = routes ? agentGroups(routes, metadata) : [];
   const agent = groups.flatMap((group) => group.agents).find((item) => item.key === selected);
   const loading = !routes && !rosterFailed;
   const guidance = loading ? "Loading Hermes agents\u2026" : rosterFailed ? "Reload agents to try again." : groups.length ? "Choose a Hermes agent to start searching." : "Connect a Hermes agent, then reload the list.";
   useEffect(() => {
     let mounted = true;
-    const current = () => mounted && gatewayActivationEpoch() === epoch;
+    const current = () => mounted && gatewayActivationEpoch2() === epoch;
     host2.profileRoutes().then(
       (items) => {
-        if (current()) setRoutes(items);
+        if (!current()) return;
+        setRoutes(items);
+        setSelected(
+          (key) => items.some((item) => routeKey(item) === key) ? key : ""
+        );
       },
       () => {
         if (current()) setRosterFailed(true);
@@ -425,32 +646,32 @@ function Notebook({ epoch, reload }) {
     return () => {
       mounted = false;
     };
-  }, [epoch]);
-  return /* @__PURE__ */ jsxs("div", { className: "bb-notebook", children: [
-    /* @__PURE__ */ jsxs("header", { className: "bb-notebook-bar", children: [
-      /* @__PURE__ */ jsxs("div", { className: "bb-notebook-brand", children: [
-        /* @__PURE__ */ jsx(Codicon, { name: "notebook", size: 18 }),
-        /* @__PURE__ */ jsx("strong", { children: "BrainBro" }),
-        /* @__PURE__ */ jsx(Badge, { variant: "outline", children: "Read only" })
+  }, [epoch, setSelected]);
+  return /* @__PURE__ */ jsxs2("div", { className: "bb-notebook", children: [
+    /* @__PURE__ */ jsxs2("header", { className: "bb-notebook-bar", children: [
+      /* @__PURE__ */ jsxs2("div", { className: "bb-notebook-brand", children: [
+        /* @__PURE__ */ jsx2(Codicon, { name: "notebook", size: 18 }),
+        /* @__PURE__ */ jsx2("strong", { children: "BrainBro" }),
+        view === "notes" ? /* @__PURE__ */ jsx2(Badge, { variant: "outline", children: "Notes are read only" }) : null
       ] }),
-      /* @__PURE__ */ jsxs("div", { className: "bb-notebook-agents", children: [
-        /* @__PURE__ */ jsxs("label", { className: "bb-notebook-picker", children: [
-          /* @__PURE__ */ jsx("span", { children: "Hermes agent" }),
-          /* @__PURE__ */ jsxs(
+      /* @__PURE__ */ jsxs2("div", { className: "bb-notebook-agents", children: [
+        /* @__PURE__ */ jsxs2("label", { className: "bb-notebook-picker", children: [
+          /* @__PURE__ */ jsx2("span", { children: "Hermes agent" }),
+          /* @__PURE__ */ jsxs2(
             "select",
             {
               disabled: !groups.length,
               value: selected,
               onChange: (event) => setSelected(event.target.value),
               children: [
-                /* @__PURE__ */ jsx("option", { value: "", children: loading ? "Loading agents\u2026" : "Choose an agent" }),
-                groups.map((group) => /* @__PURE__ */ jsx("optgroup", { label: group.label, children: group.agents.map((item) => /* @__PURE__ */ jsx("option", { value: item.key, children: item.name }, item.key)) }, group.key))
+                /* @__PURE__ */ jsx2("option", { value: "", children: loading ? "Loading agents\u2026" : "Choose an agent" }),
+                groups.map((group) => /* @__PURE__ */ jsx2("optgroup", { label: group.label, children: group.agents.map((item) => /* @__PURE__ */ jsx2("option", { value: item.key, children: item.name }, item.key)) }, group.key))
               ]
             }
           )
         ] }),
-        /* @__PURE__ */ jsx(
-          Button,
+        /* @__PURE__ */ jsx2(
+          Button2,
           {
             type: "button",
             variant: "outline",
@@ -459,13 +680,13 @@ function Notebook({ epoch, reload }) {
             "aria-label": "Reload agents",
             disabled: loading,
             onClick: reload,
-            children: /* @__PURE__ */ jsx(Codicon, { name: "refresh", size: 16 })
+            children: /* @__PURE__ */ jsx2(Codicon, { name: "refresh", size: 16 })
           }
         )
       ] })
     ] }),
-    rosterFailed ? /* @__PURE__ */ jsx("p", { className: "bb-notebook-roster-error", role: "alert", children: "Could not load Hermes agents. Check your connection and reload the list." }) : null,
-    /* @__PURE__ */ jsx(
+    rosterFailed ? /* @__PURE__ */ jsx2("p", { className: "bb-notebook-roster-error", role: "alert", children: "Could not load Hermes agents. Check your connection and reload the list." }) : null,
+    view === "notes" ? /* @__PURE__ */ jsx2(
       Search,
       {
         route: agent?.route,
@@ -474,8 +695,20 @@ function Notebook({ epoch, reload }) {
         guidance,
         reload
       },
-      agent?.key ?? "no-agent"
-    )
+      `search:${agent?.key ?? "no-agent"}`
+    ) : null,
+    agent ? /* @__PURE__ */ jsx2(
+      Diagnostics,
+      {
+        route: agent.route,
+        epoch,
+        label: agent.label
+      },
+      `diagnostics:${agent.key}`
+    ) : view === "connection" ? /* @__PURE__ */ jsx2("div", { className: "bb-notebook-page", children: /* @__PURE__ */ jsxs2("section", { className: "bb-notebook-state", children: [
+      /* @__PURE__ */ jsx2("h2", { children: "Connection and sync" }),
+      /* @__PURE__ */ jsx2("p", { children: guidance })
+    ] }) }) : null
   ] });
 }
 function Search({
@@ -485,13 +718,13 @@ function Search({
   guidance,
   reload
 }) {
-  const queryId = useId();
-  const hintId = useId();
-  const [query, setQuery] = useState("");
-  const [state, setState] = useState({ type: "ready" });
-  const active = useRef(false);
+  const queryId = useId2();
+  const hintId = useId2();
+  const [query, setQuery] = useState2("");
+  const [state, setState] = useState2({ type: "ready" });
+  const active = useRef2(false);
   const pending = state.type === "pending";
-  useLayoutEffect(() => {
+  useLayoutEffect2(() => {
     active.current = true;
     return () => {
       active.current = false;
@@ -500,21 +733,21 @@ function Search({
   async function submit(event) {
     event.preventDefault();
     const text = query.trim();
-    const current = () => active.current && epoch === gatewayActivationEpoch();
+    const current = () => active.current && epoch === gatewayActivationEpoch2();
     if (!route || !text || text.length > 500 || pending || !current()) return;
     setState({ type: "pending" });
     const result = await searchAgent(route, text, current);
     if (result && current()) setState(result);
   }
-  return /* @__PURE__ */ jsxs("main", { className: "bb-notebook-page", "aria-labelledby": "brainbro-heading", children: [
-    /* @__PURE__ */ jsxs("section", { className: "bb-notebook-cover", children: [
-      /* @__PURE__ */ jsx("div", { className: "bb-notebook-emblem", "aria-hidden": "true", children: /* @__PURE__ */ jsx(Codicon, { name: "notebook", size: 25 }) }),
-      /* @__PURE__ */ jsx("h1", { id: "brainbro-heading", children: "Find a saved note" }),
-      /* @__PURE__ */ jsx("p", { className: "bb-notebook-intro", children: "Search the BrainBro notes connected to your Hermes agent." }),
-      /* @__PURE__ */ jsxs("form", { className: "bb-notebook-form", onSubmit: submit, children: [
-        /* @__PURE__ */ jsx("label", { htmlFor: queryId, children: "Search notes" }),
-        /* @__PURE__ */ jsxs("div", { className: "bb-notebook-controls", children: [
-          /* @__PURE__ */ jsx(
+  return /* @__PURE__ */ jsxs2("main", { className: "bb-notebook-page", "aria-labelledby": "brainbro-heading", children: [
+    /* @__PURE__ */ jsxs2("section", { className: "bb-notebook-cover", children: [
+      /* @__PURE__ */ jsx2("div", { className: "bb-notebook-emblem", "aria-hidden": "true", children: /* @__PURE__ */ jsx2(Codicon, { name: "notebook", size: 25 }) }),
+      /* @__PURE__ */ jsx2("h1", { id: "brainbro-heading", children: "Find a saved note" }),
+      /* @__PURE__ */ jsx2("p", { className: "bb-notebook-intro", children: "Search the BrainBro notes connected to your Hermes agent." }),
+      /* @__PURE__ */ jsxs2("form", { className: "bb-notebook-form", onSubmit: submit, children: [
+        /* @__PURE__ */ jsx2("label", { htmlFor: queryId, children: "Search notes" }),
+        /* @__PURE__ */ jsxs2("div", { className: "bb-notebook-controls", children: [
+          /* @__PURE__ */ jsx2(
             Input,
             {
               id: queryId,
@@ -528,27 +761,27 @@ function Search({
               onChange: (event) => setQuery(event.target.value)
             }
           ),
-          /* @__PURE__ */ jsxs(
-            Button,
+          /* @__PURE__ */ jsxs2(
+            Button2,
             {
               type: "submit",
               disabled: !route || !query.trim(),
               "aria-disabled": pending || void 0,
               children: [
-                /* @__PURE__ */ jsx(Codicon, { name: "search", size: 16 }),
+                /* @__PURE__ */ jsx2(Codicon, { name: "search", size: 16 }),
                 "Search"
               ]
             }
           )
         ] }),
-        /* @__PURE__ */ jsx("p", { id: hintId, className: "bb-notebook-hint", children: label ? /* @__PURE__ */ jsxs(Fragment, { children: [
+        /* @__PURE__ */ jsx2("p", { id: hintId, className: "bb-notebook-hint", children: label ? /* @__PURE__ */ jsxs2(Fragment, { children: [
           "Collection for ",
-          /* @__PURE__ */ jsx("strong", { children: label })
+          /* @__PURE__ */ jsx2("strong", { children: label })
         ] }) : guidance })
       ] })
     ] }),
-    /* @__PURE__ */ jsx("p", { className: "bb-notebook-announcement", role: "status", children: searchAnnouncement(state) }),
-    /* @__PURE__ */ jsx(SearchFeedback, { state, reload })
+    /* @__PURE__ */ jsx2("p", { className: "bb-notebook-announcement", role: "status", children: searchAnnouncement(state) }),
+    /* @__PURE__ */ jsx2(SearchFeedback, { state, reload })
   ] });
 }
 function searchAnnouncement(state) {
@@ -562,38 +795,38 @@ function SearchFeedback({
   reload
 }) {
   if (state.type === "error") {
-    return /* @__PURE__ */ jsxs("section", { className: "bb-notebook-state", children: [
-      /* @__PURE__ */ jsxs("div", { role: "alert", children: [
-        /* @__PURE__ */ jsx("h2", { children: state.title }),
-        /* @__PURE__ */ jsx("p", { children: state.description })
+    return /* @__PURE__ */ jsxs2("section", { className: "bb-notebook-state", children: [
+      /* @__PURE__ */ jsxs2("div", { role: "alert", children: [
+        /* @__PURE__ */ jsx2("h2", { children: state.title }),
+        /* @__PURE__ */ jsx2("p", { children: state.description })
       ] }),
-      state.reload ? /* @__PURE__ */ jsx(Button, { type: "button", variant: "outline", onClick: reload, children: "Reload agents" }) : null
+      state.reload ? /* @__PURE__ */ jsx2(Button2, { type: "button", variant: "outline", onClick: reload, children: "Reload agents" }) : null
     ] });
   }
   if (state.type === "pending")
-    return /* @__PURE__ */ jsx("p", { className: "bb-notebook-progress", "aria-hidden": "true", children: "Searching notes\u2026" });
+    return /* @__PURE__ */ jsx2("p", { className: "bb-notebook-progress", "aria-hidden": "true", children: "Searching notes\u2026" });
   if (state.type !== "results") return null;
   const count = state.items.length;
-  return /* @__PURE__ */ jsxs("section", { "aria-labelledby": "brainbro-results", children: [
-    /* @__PURE__ */ jsx("h2", { id: "brainbro-results", className: "bb-notebook-results-heading", children: count ? "Search results" : "No matching notes" }),
-    /* @__PURE__ */ jsx("p", { className: "bb-notebook-result-count", children: count ? searchAnnouncement(state) : "Try a shorter phrase or a different detail you remember." }),
-    count ? /* @__PURE__ */ jsx("ul", { className: "bb-notebook-notes", children: state.items.map((note) => /* @__PURE__ */ jsx(NoteResult, { note }, note.id)) }) : null
+  return /* @__PURE__ */ jsxs2("section", { "aria-labelledby": "brainbro-results", children: [
+    /* @__PURE__ */ jsx2("h2", { id: "brainbro-results", className: "bb-notebook-results-heading", children: count ? "Search results" : "No matching notes" }),
+    /* @__PURE__ */ jsx2("p", { className: "bb-notebook-result-count", children: count ? searchAnnouncement(state) : "Try a shorter phrase or a different detail you remember." }),
+    count ? /* @__PURE__ */ jsx2("ul", { className: "bb-notebook-notes", children: state.items.map((note) => /* @__PURE__ */ jsx2(NoteResult, { note }, note.id)) }) : null
   ] });
 }
 function NoteResult({ note }) {
-  const excerptId = useId();
-  const [expanded, setExpanded] = useState(false);
+  const excerptId = useId2();
+  const [expanded, setExpanded] = useState2(false);
   const title = note.title.trim() || "Untitled note";
   const excerpt = note.body.trim();
   const firstLines = excerpt.split("\n").slice(0, 3).join("\n");
   const characters = Array.from(firstLines);
   const preview = characters.slice(0, 220).join("").trimEnd();
   const hasMore = preview !== excerpt;
-  return /* @__PURE__ */ jsxs("li", { className: "bb-notebook-note", children: [
-    /* @__PURE__ */ jsx("h3", { children: title }),
-    /* @__PURE__ */ jsx("p", { id: excerptId, className: "bb-notebook-excerpt", children: (expanded ? excerpt : `${preview}${hasMore ? "\u2026" : ""}`) || "No excerpt available." }),
-    hasMore ? /* @__PURE__ */ jsxs(
-      Button,
+  return /* @__PURE__ */ jsxs2("li", { className: "bb-notebook-note", children: [
+    /* @__PURE__ */ jsx2("h3", { children: title }),
+    /* @__PURE__ */ jsx2("p", { id: excerptId, className: "bb-notebook-excerpt", children: (expanded ? excerpt : `${preview}${hasMore ? "\u2026" : ""}`) || "No excerpt available." }),
+    hasMore ? /* @__PURE__ */ jsxs2(
+      Button2,
       {
         type: "button",
         variant: "ghost",
@@ -604,7 +837,7 @@ function NoteResult({ note }) {
         onClick: () => setExpanded(!expanded),
         children: [
           expanded ? "Show less" : "Show more",
-          /* @__PURE__ */ jsx(Codicon, { name: expanded ? "chevron-up" : "chevron-down", size: 14 })
+          /* @__PURE__ */ jsx2(Codicon, { name: expanded ? "chevron-up" : "chevron-down", size: 14 })
         ]
       }
     ) : null
@@ -612,19 +845,25 @@ function NoteResult({ note }) {
 }
 
 // src/index.tsx
-import { jsx as jsx2 } from "react/jsx-runtime";
+import { jsx as jsx3 } from "react/jsx-runtime";
 var path = "/brainbro";
 var index_default = {
   id: "brainbro",
   name: "BrainBro",
   defaultEnabled: false,
   register(ctx) {
+    ctx.registerSettingsPage?.({
+      id: "connection",
+      title: "BrainBro",
+      icon: "notebook",
+      render: () => /* @__PURE__ */ jsx3(App, { view: "connection" })
+    });
     ctx.registerMany([
       {
         id: "page",
         area: ROUTES_AREA,
         data: { path },
-        render: () => /* @__PURE__ */ jsx2(App, {})
+        render: () => /* @__PURE__ */ jsx3(App, {})
       },
       {
         id: "nav",
