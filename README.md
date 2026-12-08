@@ -126,12 +126,12 @@ uv run ruff check .
 uv run ruff format --check .
 uv run ty check
 uv run pytest --cov --cov-fail-under=90
-uv build --no-build-isolation
+uv run --no-sync uv build --no-build-isolation
 ```
 
 To apply formatting locally, run `uv run ruff format .`.
 
-CI verifies Python 3.11 and 3.14, audits locked dependencies, and runs the
+CI verifies Python 3.11–3.14, audits locked dependencies, and runs the
 Git installers, memory loader and Desktop RPC with real Hermes 0.23.6 using
 disposable profiles and a simulated BrainBro endpoint.
 

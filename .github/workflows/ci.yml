@@ -2,7 +2,7 @@ name: CI
 
 on:
   push:
-    branches: [main]
+    branches: ['**']
   pull_request:
   workflow_dispatch:
   workflow_call:
@@ -16,7 +16,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        python: ['3.11', '3.14']
+        python: ['3.11', '3.12', '3.13', '3.14']
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
@@ -25,7 +25,7 @@ jobs:
       - run: uv run --no-sync ruff format --check .
       - run: uv run --no-sync ty check
       - run: uv run --no-sync pytest --cov --cov-fail-under=90 --cov-report=term-missing --cov-report=xml
-      - run: uv build --no-build-isolation
+      - run: uv run --no-sync uv build --no-build-isolation
       - name: Upload coverage
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:

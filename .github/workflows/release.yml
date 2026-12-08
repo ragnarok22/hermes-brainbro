@@ -35,7 +35,7 @@ jobs:
           test "$(git rev-parse "refs/tags/$GITHUB_REF_NAME^{commit}")" = "$sha"
           git merge-base --is-ancestor "$sha" origin/main
           uv run --no-sync python .github/scripts/release_metadata.py --tag "$GITHUB_REF_NAME" --sha "$sha" --output "$RUNNER_TEMP/release"
-          uv build --no-build-isolation --out-dir "$RUNNER_TEMP/release"
+          uv run --no-sync uv build --no-build-isolation --out-dir "$RUNNER_TEMP/release"
       - name: Publish release and update feed
         env:
           GH_TOKEN: ${{ github.token }}
