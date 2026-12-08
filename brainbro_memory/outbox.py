@@ -260,7 +260,10 @@ class Outbox:
                 try:
                     value = json.loads(payload)
                     action, target = value["action"], value["target"]
-                    if action not in ("add", "replace", "remove") or target not in ("user", "memory"):
+                    if action not in ("add", "replace", "remove") or target not in (
+                        "user",
+                        "memory",
+                    ):
                         raise ValueError
                 except (ValueError, TypeError, KeyError):
                     raise BrainBroError(

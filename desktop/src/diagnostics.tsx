@@ -11,6 +11,7 @@ type SyncStatus = {
   writes_enabled: boolean
   pending: number | null
   last_sync_error: string | null
+  recall_blocked?: boolean
 }
 
 type ConnectionStatus = SyncStatus & {
@@ -19,14 +20,20 @@ type ConnectionStatus = SyncStatus & {
   authenticated: boolean | null
   server_writable: boolean | null
   error_code?: string
+  latency_ms?: number
 }
 
+type QueuePage = {
+  items: { sequence: number; operation_id: string; action: string; target: string; last_error: string | null }[]
+  next_offset: number | null
+}
 type DiagnosticsResult =
   | { success: true; status: ConnectionStatus }
   | { success: true; sync: SyncStatus; applied?: boolean }
+  | ({ success: true } & QueuePage)
   | { success: false; code: string }
 
-type Action = 'status' | 'sync_status' | 'retry_sync'
+type Action = 'status' | 'sync_status' | 'retry_sync' | 'queue_page'
 
 const errors: Record<string, string> = {
   profile_scope:
@@ -47,6 +54,7 @@ const errors: Record<string, string> = {
   tool_refused: 'BrainBro refused the operation for this collection.',
   collection_mismatch: 'BrainBro returned a different collection.',
   invalid_response: 'BrainBro returned an unsupported response.',
+  recall_blocked: 'Recall is blocked until an administrator reconciles memory.',
 }
 
 function describeError(code: string | undefined, fallback: string) {
@@ -68,6 +76,8 @@ export function Diagnostics({
   const [sync, setSync] = useState<SyncStatus | null>(null)
   const [pending, setPending] = useState<Action | null>(null)
   const [confirm, setConfirm] = useState(false)
+  const [queuePage, setQueuePage] = useState<QueuePage | null>(null)
+  const [queueOffset, setQueueOffset] = useState(0)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>()
   const canRetry =
     connection?.connected &&
@@ -83,17 +93,18 @@ export function Diagnostics({
     }
   }, [])
 
-  async function run(action: Action) {
+  async function run(action: Action, offset = 0) {
     const current = () => active.current && epoch === gatewayActivationEpoch()
     if (pending || !current()) return
     setPending(action)
     setFeedback(undefined)
     if (action === 'status') setConnection(null)
+    if (action !== 'queue_page') setQueuePage(null)
     try {
       const result = await requestAgent<DiagnosticsResult>(
         route,
         action,
-        action === 'retry_sync' ? { confirm: true } : {},
+        action === 'retry_sync' ? { confirm: true } : action === 'queue_page' ? { offset, limit: 20 } : {},
         current,
       )
       if (!result || !current()) return
@@ -106,6 +117,9 @@ export function Diagnostics({
             'BrainBro couldn’t complete this action.',
           ),
         })
+      } else if ('items' in result) {
+        setQueuePage(result)
+        setQueueOffset(offset)
       } else if ('status' in result) {
         setConnection(result.status)
         setSync(result.status)
@@ -157,6 +171,9 @@ export function Diagnostics({
           >
             {pending === 'sync_status' ? 'Refreshing queue…' : 'Refresh queue'}
           </Button>
+          <Button type="button" variant="outline" disabled={!!pending} onClick={() => void run('queue_page')}>
+            Inspect pending operations
+          </Button>
           {canRetry ? (
             <Button
               type="button"
@@ -168,6 +185,24 @@ export function Diagnostics({
             </Button>
           ) : null}
         </div>
+        {queuePage ? (
+          <section aria-label="Pending operation metadata">
+            <p>Operation metadata only; note content is never shown here.</p>
+            <ul className="bb-notebook-notes">
+              {queuePage.items.map((item) => (
+                <li className="bb-notebook-note" key={item.operation_id}>
+                  <h3>#{item.sequence} · {item.action} · {item.target}</h3>
+                  <p>{item.last_error ? describeError(item.last_error, 'Sync error') : 'Pending'}</p>
+                </li>
+              ))}
+            </ul>
+            {!queuePage.items.length ? <p>No pending operations.</p> : null}
+            <div className="bb-notebook-diagnostic-actions">
+              <Button type="button" variant="outline" disabled={!!pending || queueOffset === 0} onClick={() => void run('queue_page', Math.max(0, queueOffset - 20))}>Previous operations</Button>
+              <Button type="button" variant="outline" disabled={!!pending || queuePage.next_offset === null} onClick={() => void run('queue_page', queuePage.next_offset ?? 0)}>Next operations</Button>
+            </div>
+          </section>
+        ) : null}
         {feedback ? (
           <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>
         ) : null}
@@ -217,6 +252,12 @@ function DiagnosticSummary({
         <dt>Connection</dt>
         <dd>{connectionLabel}</dd>
       </div>
+      {connection?.latency_ms != null ? (
+        <div><dt>Connection latency</dt><dd>{connection.latency_ms} ms</dd></div>
+      ) : null}
+      {sync?.recall_blocked ? (
+        <div><dt>Memory recall</dt><dd role="alert">Blocked — administrator reconciliation required</dd></div>
+      ) : null}
       <div>
         <dt>Collection permission</dt>
         <dd>{permission}</dd>

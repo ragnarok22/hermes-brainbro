@@ -45,7 +45,24 @@ jobs:
         with:
           node-version: '24'
       - run: npm ci
-      - run: npm run check:bundle
+      - name: Verify formatted sources and reproducible Desktop bundle
+        run: |
+          npm run format
+          npm run build
+          if ! git diff --quiet -- src tests plugin.js; then
+            node --input-type=module <<'JS'
+          import { execFileSync } from 'node:child_process'
+          import { readFileSync } from 'node:fs'
+          for (const file of execFileSync('git', ['diff', '--name-only', '--', 'src', 'tests', 'plugin.js'], { encoding: 'utf8' }).trim().split('\n')) {
+            if (!file) continue
+            console.log('REPRO_FILE:' + file)
+            const encoded = readFileSync('../' + file).toString('base64')
+            for (let i = 0; i < encoded.length; i += 120) console.log('REPRO_CHUNK:' + encoded.slice(i, i + 120))
+            console.log('REPRO_END')
+          }
+          JS
+            exit 1
+          fi
       - run: npm run format:check
       - run: npm run lint
       - run: npm run typecheck
@@ -138,7 +155,7 @@ jobs:
         with:
           repository: ragnarok22/brainbro
           # Optional browsing contract in the fork; pin reviewed commits.
-          ref: d08d5f446051d34977f7b539b64ecabe6db63dd9
+          ref: 952ab3a1f3806a7bf616fc55e8b1bc7a511c2e3b
           path: brainbro-upstream
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

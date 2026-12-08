@@ -188,25 +188,22 @@ class MemoryStore:
             if not isinstance(title, str) or not isinstance(body, str) or len(body) > body_limit:
                 raise ValueError
         except (KeyError, TypeError, ValueError, AttributeError):
-            raise BrainBroError(
-                "Invalid scoped note.", code=ErrorCode.INVALID_RESPONSE
-            ) from None
+            raise BrainBroError("Invalid scoped note.", code=ErrorCode.INVALID_RESPONSE) from None
         # Use the administrator-configured origin, not a URL supplied by a note.
         endpoint = urlsplit(self.settings.url)
         url = urlunsplit((endpoint.scheme, endpoint.netloc, f"/notes/{note_id}", "", ""))
         return {"id": note_id, "title": title, "body": body, "url": url}
 
     def browse(self, *, offset, limit):
-        result = self._feature_call(
-            "browse", "memory_list", {"offset": offset, "limit": limit}
-        )
+        result = self._feature_call("browse", "memory_list", {"offset": offset, "limit": limit})
         items, next_offset = result.get("items"), result.get("next_offset")
         if (
             not isinstance(items, list)
             or len(items) > limit
-            or (next_offset is not None and (
-                type(next_offset) is not int or next_offset != offset + limit
-            ))
+            or (
+                next_offset is not None
+                and (type(next_offset) is not int or next_offset != offset + limit)
+            )
         ):
             raise BrainBroError("Invalid scoped page.", code=ErrorCode.INVALID_RESPONSE)
         notes = [self._note(item, body_limit=2000) for item in items]

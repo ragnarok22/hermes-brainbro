@@ -266,8 +266,8 @@ class StoreTests(unittest.TestCase):
     def test_guard_blocks_in_flight_search_response(self):
         original = self.client.call
 
-        def block_during_search(name, arguments):
-            result = original(name, arguments)
+        def block_during_search(name, args):
+            result = original(name, args)
             if name == "memory_search":
                 self.store.block_recall()
             return result

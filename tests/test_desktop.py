@@ -124,6 +124,7 @@ def test_desktop_reports_unavailable_queue(hermes, desktop_rpc, remote):
         assert not result["success"] and result["code"] == "local_state_unavailable"
     remote.assert_not_called()
 
+
 def test_optional_browsing_rpc_validates_scope_and_preserves_tombstones(
     hermes, desktop_rpc, remote, queued_store
 ):

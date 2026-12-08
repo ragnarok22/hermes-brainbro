@@ -23,7 +23,7 @@ export default {
         id: 'page',
         area: ROUTES_AREA,
         data: { path },
-        render: () => <App />,
+        render: () => <App openNote={ctx.os ? (url) => ctx.os!.openExternal(url) : undefined} />,
       },
       {
         id: 'nav',

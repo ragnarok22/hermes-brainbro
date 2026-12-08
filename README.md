@@ -50,6 +50,7 @@ In Hermes Desktop, open settings for the agent or profile you want to configure.
 Under **Memory**, select **BrainBro** as the provider and open **Full config…**.
 Enter the MCP endpoint, collection UUID and scoped token, then save. When editing
 an existing configuration, leave the token field blank to keep the current token.
+Changing the MCP endpoint requires a different token. When editing .env or using the CLI directly, rotate the token explicitly as well.
 
 You can also select `brainbro` in `hermes memory setup`. Both setup paths use the
 profile's own `.env` (typically `~/.hermes/.env` or `~/.hermes/profiles/my-profile/.env`).
@@ -95,7 +96,9 @@ BrainBro**, to test the selected agent’s saved settings and verify its
 collection permissions. **Refresh queue** checks pending operations and the
 last sync error without contacting BrainBro. In read-write mode with a writable
 collection token, **Retry sync** asks for confirmation and attempts one existing
-queued operation. The note browser itself is read-only.
+queued operation. **Inspect pending operations** shows only action, target, sequence and error metadata. The note browser itself is read-only.
+
+**Browse collection**, **Read full note**, and **Load statistics** require the optional scoped browsing extension ([fork PR #2](https://github.com/ragnarok22/brainbro/pull/2)). Older servers retain search and diagnostics. Statistics count remote organized notes before local suppression; pages can contain fewer visible notes because of tombstones. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
 
 ## Updates
 
@@ -137,6 +140,20 @@ the Desktop half is installed separately.
   still suppress old exact generated notes locally.
 - If a permanent conflict stalls the FIFO, inspect the server and pending count; do not delete the state database to clear an error. It contains pending text and tombstones. A user may explicitly re-add a fact in read-write mode; the tombstone clears only after acknowledged remote mutation, never before a later queued remove.
 - Each profile must explicitly own its URL, collection and token. Shared, interpolated or ambient credentials are refused. Use distinct collections for agents with different data access. No automatic publication or full transcript upload.
+
+### Recall recovery (host administrator)
+
+A persistent guard blocks external recall across agent sessions and Desktop if a local remove/replace cannot commit, or the previous content is unavailable. The queue remains intact. Retry existing operations with the approved sync action; compare native and remote memory, manually reconcile missing changes, and stop the Hermes gateway and all other processes for the profile before clearing the guard. Never use this command simply to bypass a failure.
+
+From the installed plugin directory (or a wheel installation) using the Hermes Python interpreter:
+
+```sh
+python -m brainbro_memory.recovery --home PROFILE_HOME --endpoint MCP_URL --collection COLLECTION_UUID
+# Only after manual reconciliation and an empty queue:
+python -m brainbro_memory.recovery --home PROFILE_HOME --endpoint MCP_URL --collection COLLECTION_UUID --confirm-reconciled
+```
+
+No token is needed. A nonempty queue prevents clearing; the utility does not remove tombstones or discard pending operations. Back up the private SQLite, lock and guard files together. If the entire filesystem was unwritable, a crash occurred before Hermes called the hook, or the state was lost/restored, keep recall disabled until manual reconciliation; no local marker can prove those cases safe.
 
 Before rollback, disable the external provider and retain the private state and backup. Revoking the scoped token prevents further remote use. Do not delete an outbox containing unacknowledged operations.
 

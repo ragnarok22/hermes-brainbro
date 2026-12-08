@@ -65,7 +65,9 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
         return _failed(error)
     except BrainBroError as error:
         if error.code is ErrorCode.RECALL_BLOCKED:
-            return _failed(DesktopError("recall_blocked", "Memory requires administrator reconciliation."))
+            return _failed(
+                DesktopError("recall_blocked", "Memory requires administrator reconciliation.")
+            )
         return _failed(
             DesktopError("search_failed", "BrainBro search failed. Check the connection and token.")
         )
@@ -163,7 +165,9 @@ def _read_rpc(params, operation):
         return _failed(error)
     except BrainBroError as error:
         return _failed(
-            DesktopError(error.code.value, "BrainBro read failed; check saved settings and backend support.")
+            DesktopError(
+                error.code.value, "BrainBro read failed; check saved settings and backend support."
+            )
         )
 
 
