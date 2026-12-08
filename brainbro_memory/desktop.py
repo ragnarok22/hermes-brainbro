@@ -35,7 +35,7 @@ def _profile_store(profile: object, *, primary: bool) -> tuple[Path, MemoryStore
 
 def _assert_current(home, store):
     try:
-        if profile_settings(home) == store.settings:
+        if active_profile_home() == home and profile_settings(home) == store.settings:
             return
     except ValueError:
         pass

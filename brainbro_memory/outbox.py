@@ -68,7 +68,9 @@ class Outbox:
         self.path = directory / (scope + ".sqlite3")
         self.lock_path = directory / (scope + ".lock")
         self.guard_path = directory / (scope + ".guard")
-        self._initialize_guard(directory)
+        if self.guard_path.exists() and not self.path.exists():
+            # A surviving marker without its database cannot prove tombstones survived.
+            self.block_recall()
         os.close(open_private(self.path))
         os.close(open_private(self.lock_path))
         with self.transaction() as db:
@@ -87,6 +89,10 @@ class Outbox:
                 "CREATE TABLE IF NOT EXISTS generation (id INTEGER PRIMARY KEY, n INTEGER NOT NULL)"
             )
             db.execute("INSERT OR IGNORE INTO generation VALUES (1, 0)")
+            db.execute("CREATE TABLE IF NOT EXISTS guard_initialized (id INTEGER PRIMARY KEY)")
+            if not db.execute("SELECT 1 FROM guard_initialized WHERE id=1").fetchone():
+                self._initialize_guard(directory)
+                db.execute("INSERT INTO guard_initialized VALUES (1)")
 
     def _initialize_guard(self, directory):
         # Create a fixed-size, private marker before any local mutation. Keeping

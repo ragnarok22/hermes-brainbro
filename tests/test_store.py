@@ -260,6 +260,10 @@ class StoreTests(unittest.TestCase):
         self.store.outbox.guard_path.unlink()
         with self.assertRaises(BrainBroError):
             self.store.search("uv")
+        restored = MemoryStore(self.client, self.home, primary=False)
+        self.assertTrue(restored.sync_status()["recall_blocked"])
+        with self.assertRaises(BrainBroError):
+            restored.search("uv")
         with self.assertRaises(BrainBroError):
             recover(self.home, self.client.settings.url, COLLECTION)
 
@@ -286,3 +290,11 @@ class StoreTests(unittest.TestCase):
         page = self.store.queue_page(offset=1, limit=1)
         self.assertEqual(page["items"][0]["target"], "user")
         self.assertIsNone(page["next_offset"])
+
+    def test_lost_database_with_surviving_guard_blocks_recall(self):
+        self.store.forget("memory", "Uses uv")
+        self.store.outbox.path.unlink()
+        restored = MemoryStore(self.client, self.home, primary=False)
+        self.assertTrue(restored.sync_status()["recall_blocked"])
+        with self.assertRaises(BrainBroError):
+            restored.search("uv")
