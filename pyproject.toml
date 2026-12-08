@@ -4,6 +4,7 @@ version = "0.1.0"
 description = "BrainBro memory provider for Hermes Agent"
 readme = "README.md"
 requires-python = ">=3.11"
+authors = [{ name = "Reinier Hernandez" }]
 dependencies = []
 
 [project.urls]

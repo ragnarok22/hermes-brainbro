@@ -2,7 +2,7 @@ name: brainbro
 version: 0.1.0
 description: BrainBro memory provider for Hermes Agent
 kind: memory
-author: ragnarok22
+author: Reinier Hernandez
 requires_env:
   - BRAINBRO_MCP_URL
   - BRAINBRO_API_TOKEN
