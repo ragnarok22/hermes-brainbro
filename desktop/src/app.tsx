@@ -19,13 +19,20 @@ import React, {
   useState,
 } from 'react'
 import { type AgentRoster, agentGroups, routeKey } from './agents'
+import { CollectionBrowser, type OpenNote } from './browser'
 import { Diagnostics } from './diagnostics'
 import { type Note, type SearchState, searchAgent } from './search'
 import { notebookStyles } from './styles'
 
 type View = 'notes' | 'connection'
 
-export function App({ view = 'notes' }: { view?: View }) {
+export function App({
+  view = 'notes',
+  openNote,
+}: {
+  view?: View
+  openNote?: OpenNote
+}) {
   const epoch = useGatewayActivationEpoch()
   const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState('')
@@ -38,6 +45,7 @@ export function App({ view = 'notes' }: { view?: View }) {
           key={`${epoch}:${attempt}`}
           epoch={epoch}
           view={view}
+          openNote={openNote}
           selected={selected}
           setSelected={setSelected}
           reload={() => setAttempt((value) => value + 1)}
@@ -100,12 +108,14 @@ function Notebook({
   epoch,
   reload,
   view,
+  openNote,
   selected,
   setSelected,
 }: {
   epoch: number
   reload: () => void
   view: View
+  openNote?: OpenNote
   selected: string
   setSelected: Dispatch<SetStateAction<string>>
 }) {
@@ -176,6 +186,7 @@ function Notebook({
           label={agent?.label}
           guidance={guidance}
           reload={reload}
+          openNote={openNote}
         />
       ) : null}
       {agent ? (
@@ -203,12 +214,14 @@ function Search({
   label,
   guidance,
   reload,
+  openNote,
 }: {
   route: ProfileRoute | undefined
   epoch: number
   label: string | undefined
   guidance: string
   reload: () => void
+  openNote?: OpenNote
 }) {
   const queryId = useId()
   const hintId = useId()
@@ -283,6 +296,9 @@ function Search({
         {searchAnnouncement(state)}
       </p>
       <SearchFeedback state={state} reload={reload} />
+      {route ? (
+        <CollectionBrowser route={route} epoch={epoch} openNote={openNote} />
+      ) : null}
     </main>
   )
 }

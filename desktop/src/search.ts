@@ -30,6 +30,13 @@ function brainBroError(
   // Agent and Desktop installs can be updated independently. Recognize the
   // previous handler's fixed messages while never rendering remote error text.
   switch (response.code ?? response.error) {
+    case 'recall_blocked':
+      return {
+        type: 'error',
+        title: 'Memory recall is blocked',
+        description:
+          'Ask the agent administrator to reconcile local and BrainBro memory before searching again.',
+      }
     case 'configuration':
     case "Configure BrainBro in this profile's .env.":
       return {

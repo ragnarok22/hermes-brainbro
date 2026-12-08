@@ -123,3 +123,66 @@ def test_desktop_reports_unavailable_queue(hermes, desktop_rpc, remote):
         result = desktop_rpc(method, confirm=True)
         assert not result["success"] and result["code"] == "local_state_unavailable"
     remote.assert_not_called()
+
+
+def test_optional_browsing_rpc_validates_scope_and_preserves_tombstones(
+    hermes, desktop_rpc, remote, queued_store
+):
+    note_id = str(uuid4())
+    remote.return_value["features"] = ["browse", "detail", "stats"]
+    note = {"id": note_id, "title": "A note", "body": "Full content"}
+    original = remote.return_value
+
+    def respond(name, args):
+        assert args["collection_id"] == queued_store.settings.collection_id
+        if name == "memory_status":
+            return original
+        if name == "memory_list":
+            return {"items": [note], "next_offset": None}
+        if name == "memory_detail":
+            return {**note, "truncated": False}
+        if name == "memory_stats":
+            return {"organized_notes": 1}
+        raise AssertionError(name)
+
+    remote.side_effect = respond
+    assert desktop_rpc("list", profile="beta")["code"] == "profile_scope"
+    assert desktop_rpc("list", offset=-1)["code"] == "invalid_arguments"
+    assert desktop_rpc("detail", id="bad")["code"] == "invalid_arguments"
+    remote.assert_not_called()
+    result = desktop_rpc("list", limit=2)
+    assert result["success"] and result["next_offset"] is None
+    assert result["items"][0]["id"] == note_id
+    detail = desktop_rpc("detail", id=note_id)
+    assert detail["body"] == "Full content" and not detail["truncated"]
+    assert detail["url"] == f"https://alpha.example.invalid/notes/{note_id}"
+    assert desktop_rpc("stats")["remote_organized_notes"] == 1
+    original["features"] = []
+    assert desktop_rpc("list")["code"] == "unsupported_feature"
+
+    queued_store.block_recall()
+    before = remote.call_count
+    for method, params in (
+        ("search", {"query": "note"}),
+        ("list", {}),
+        ("detail", {"id": note_id}),
+        ("stats", {}),
+    ):
+        assert desktop_rpc(method, **params)["code"] == "recall_blocked"
+    assert remote.call_count == before
+    assert desktop_rpc("sync_status")["sync"]["recall_blocked"]
+    assert desktop_rpc("queue_page")["items"][0]["action"] == "add"
+    assert "First queued note" not in str(desktop_rpc("queue_page"))
+
+
+def test_browsing_discards_changed_config(hermes, desktop_rpc, remote):
+    status = {**remote.return_value, "features": ["browse"]}
+
+    def rotate(name, args):
+        if name == "memory_status":
+            return status
+        hermes.env["BRAINBRO_API_TOKEN"] = "changed"
+        return {"items": [], "next_offset": None}
+
+    remote.side_effect = rotate
+    assert desktop_rpc("list")["code"] == "configuration_changed"

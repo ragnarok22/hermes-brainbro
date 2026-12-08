@@ -56,6 +56,7 @@ def test_skip_unverified_mutation(initialized):
     provider.on_memory_write("add", "unknown", "Uses uv")
     store.forget.assert_not_called()
     store.remember.assert_not_called()
+    store.block_recall.assert_called_once_with()
 
 
 def test_non_primary_cannot_write(hermes):
@@ -167,6 +168,7 @@ def test_sync_turn_stops_if_profile_settings_change(hermes, initialized):
 
 def test_desktop_scope_and_errors(hermes):
     with patch.object(hermes.desktop, "MemoryStore") as store:
+        store.return_value.settings = hermes.profile.profile_settings(hermes.home)
         search = hermes.desktop.search_rpc
         for invalid in (
             {},
@@ -213,3 +215,4 @@ def test_readonly_and_failed_local_mutation(hermes):
         store.return_value.status.return_value = {"ready": True}
         result = json.loads(provider.handle_tool_call("brainbro_status", {}))
         assert result["ready"] is False and result["recall_disabled"] is True
+        store.return_value.block_recall.assert_called_once_with()

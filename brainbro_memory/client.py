@@ -27,6 +27,8 @@ class ErrorCode(StrEnum):
     TOOL_REFUSED = "tool_refused"
     COLLECTION_MISMATCH = "collection_mismatch"
     LOCAL_STATE_UNAVAILABLE = "local_state_unavailable"
+    RECALL_BLOCKED = "recall_blocked"
+    UNSUPPORTED_FEATURE = "unsupported_feature"
 
 
 class BrainBroError(RuntimeError):

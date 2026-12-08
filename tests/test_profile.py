@@ -129,7 +129,9 @@ def test_native_update_preserves_legacy_env(native):
     assert hermes.profile.profile_settings(hermes.home).limit == 9
 
     with pytest.raises(ValueError, match="UTF-8"):
-        provider.write_config_fields({"mcp_url": "https://brainbro.example/mémoires/雪"}, home)
+        provider.write_config_fields(
+            {"mcp_url": "https://brainbro.example/mémoires/雪", "api_token": "new-token"}, home
+        )
     assert path.read_bytes() == updated
 
 
@@ -196,3 +198,25 @@ def test_native_failed_replace_leaves_no_staged_secrets(native, monkeypatch):
     assert path.read_bytes() == before
     assert list(hermes.home.glob(".env_*")) == []
     config.invalidate_env_cache.assert_called_once_with()
+
+
+def test_endpoint_change_requires_new_token_and_private_env(native):
+    hermes, _ = native
+    provider = hermes.provider.BrainBroMemoryProvider()
+    home = str(hermes.home)
+    path = hermes.home / ".env"
+    provider.write_config_fields(NATIVE_VALUES, home)
+    original = path.read_bytes()
+    for token in ("", NATIVE_VALUES["api_token"]):
+        with pytest.raises(ValueError, match="new API token"):
+            provider.write_config_fields(
+                {"mcp_url": "https://other.invalid/api/mcp", "api_token": token}, home
+            )
+        assert path.read_bytes() == original
+    path.chmod(0o644)
+    provider.write_config_fields(
+        {"mcp_url": "https://other.invalid/api/mcp", "api_token": "new-token"}, home
+    )
+    settings = hermes.profile.profile_settings(hermes.home)
+    assert settings.url == "https://other.invalid/api/mcp" and settings.token == "new-token"
+    assert S_IMODE(path.stat().st_mode) == 0o600

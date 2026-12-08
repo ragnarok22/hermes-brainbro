@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Persist a shared recall guard across failed mutations, with offline administrator recovery.
+- Require a new token when changing the configured endpoint.
+- Inspect pending operation metadata and optionally browse, open and count collection-scoped notes from Desktop.
+
 - Enforce collection-scoped MCP credentials and recall-only by default.
 - Add durable FIFO synchronization with bounded batches, idempotent mutation retries,
   persistent sync errors and local tombstones.

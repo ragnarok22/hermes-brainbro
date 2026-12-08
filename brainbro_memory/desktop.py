@@ -1,10 +1,11 @@
 """Profile-routed BrainBro operations requested by Hermes Desktop."""
 
 from pathlib import Path
+from uuid import UUID
 
 from hermes_constants import profile_name_for_home
 
-from .client import BrainBroClient, BrainBroError
+from .client import BrainBroClient, BrainBroError, ErrorCode
 from .profile import ProfileError, active_profile_home, profile_settings
 from .store import MemoryStore
 
@@ -32,6 +33,15 @@ def _profile_store(profile: object, *, primary: bool) -> tuple[Path, MemoryStore
     return home, MemoryStore(BrainBroClient(settings), home, primary=primary)
 
 
+def _assert_current(home, store):
+    try:
+        if active_profile_home() == home and profile_settings(home) == store.settings:
+            return
+    except ValueError:
+        pass
+    raise DesktopError("configuration_changed", "BrainBro settings changed.")
+
+
 def _failed(error: DesktopError) -> dict:
     return {"success": False, "code": error.code, "error": str(error)}
 
@@ -47,11 +57,17 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
             DesktopError("invalid_arguments", "Enter a search query of 1–500 characters.")
         )
     try:
-        _, store = _profile_store(params.get("profile"), primary=False)
-        return {"success": True, "items": store.search(query)}
+        home, store = _profile_store(params.get("profile"), primary=False)
+        items = store.search(query)
+        _assert_current(home, store)
+        return {"success": True, "items": items}
     except DesktopError as error:
         return _failed(error)
-    except BrainBroError:
+    except BrainBroError as error:
+        if error.code is ErrorCode.RECALL_BLOCKED:
+            return _failed(
+                DesktopError("recall_blocked", "Memory requires administrator reconciliation.")
+            )
         return _failed(
             DesktopError("search_failed", "BrainBro search failed. Check the connection and token.")
         )
@@ -59,8 +75,9 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
 
 def status_rpc(params: dict, *, session_id: str | None = None) -> dict:
     try:
-        _, store = _profile_store(params.get("profile"), primary=True)
+        home, store = _profile_store(params.get("profile"), primary=True)
         status = store.status()
+        _assert_current(home, store)
         status.pop("collection_id")
         return {"success": True, "status": status}
     except DesktopError as error:
@@ -71,8 +88,10 @@ def status_rpc(params: dict, *, session_id: str | None = None) -> dict:
 
 def sync_status_rpc(params: dict, *, session_id: str | None = None) -> dict:
     try:
-        _, store = _profile_store(params.get("profile"), primary=True)
-        return {"success": True, "sync": store.sync_status()}
+        home, store = _profile_store(params.get("profile"), primary=True)
+        sync = store.sync_status()
+        _assert_current(home, store)
+        return {"success": True, "sync": sync}
     except DesktopError as error:
         return _failed(error)
     except BrainBroError:
@@ -102,15 +121,67 @@ def retry_sync_rpc(params: dict, *, session_id: str | None = None) -> dict:
             )
         if status["server_writable"] is not True:
             return _failed(DesktopError("read_only_token", "The collection token is read only."))
-        try:
-            if profile_settings(home) != store.settings:
-                raise ValueError
-        except ValueError:
-            return _failed(DesktopError("configuration_changed", "BrainBro settings changed."))
-
+        _assert_current(home, store)
         applied = store.replay()
+        _assert_current(home, store)
         return {"success": True, "applied": applied, "sync": store.sync_status()}
     except DesktopError as error:
         return _failed(error)
     except BrainBroError:
         return _local_state_unavailable()
+
+
+def _page(params):
+    offset, limit = params.get("offset", 0), params.get("limit", 10)
+    if (
+        type(offset) is not int
+        or type(limit) is not int
+        or not 0 <= offset <= 100000
+        or not 1 <= limit <= 20
+    ):
+        raise DesktopError("invalid_arguments", "Use a bounded page offset and limit.")
+    return {"offset": offset, "limit": limit}
+
+
+def _read_rpc(params, operation):
+    try:
+        home, store = _profile_store(params.get("profile"), primary=False)
+        if operation == "queue_page":
+            result = store.queue_page(**_page(params))
+        elif operation == "list":
+            result = store.browse(**_page(params))
+        elif operation == "detail":
+            try:
+                note_id = str(UUID(params.get("id")))
+            except (TypeError, ValueError, AttributeError):
+                raise DesktopError("invalid_arguments", "Choose a valid note ID.") from None
+            result = store.detail(note_id)
+        else:
+            result = store.stats()
+        # Refuse results if an administrator changed the profile during the request.
+        _assert_current(home, store)
+        return {"success": True, **result}
+    except DesktopError as error:
+        return _failed(error)
+    except BrainBroError as error:
+        return _failed(
+            DesktopError(
+                error.code.value, "BrainBro read failed; check saved settings and backend support."
+            )
+        )
+
+
+def list_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    return _read_rpc(params, "list")
+
+
+def detail_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    return _read_rpc(params, "detail")
+
+
+def stats_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    return _read_rpc(params, "stats")
+
+
+def queue_page_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    return _read_rpc(params, "queue_page")

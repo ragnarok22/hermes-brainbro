@@ -3,12 +3,15 @@ import sqlite3
 import tempfile
 import threading
 import unittest
+from contextlib import contextmanager
 from pathlib import Path
 from types import SimpleNamespace
+from unittest.mock import patch
 from uuid import uuid4
 
 from brainbro_memory.client import BrainBroError, ErrorCode
 from brainbro_memory.outbox import fingerprint
+from brainbro_memory.recovery import recover
 from brainbro_memory.store import MemoryStore, memory_title
 
 COLLECTION = str(uuid4())
@@ -219,3 +222,79 @@ class StoreTests(unittest.TestCase):
         self.client.notes = [{"id": NOTE, "title": None, "body": "text"}]
         with self.assertRaises(BrainBroError):
             self.store.search("uv")
+
+    def test_failed_local_remove_blocks_recall_across_instances(self):
+        @contextmanager
+        def failed_transaction():
+            raise BrainBroError("disk full", code=ErrorCode.LOCAL_STATE_UNAVAILABLE)
+            yield
+
+        with patch.object(self.store.outbox, "transaction", failed_transaction):
+            with self.assertRaises(BrainBroError):
+                self.store.forget("memory", "Uses uv")
+        restored = MemoryStore(self.client, self.home, primary=False)
+        self.assertTrue(restored.sync_status()["recall_blocked"])
+        self.assertFalse(restored.status()["ready"])
+        before = len(self.client.calls)
+        with self.assertRaises(BrainBroError) as error:
+            restored.search("uv")
+        self.assertEqual(error.exception.code, ErrorCode.RECALL_BLOCKED)
+        self.assertEqual(len(self.client.calls), before)
+        self.store.block_recall()
+        self.store.forget("memory", "Uses uv")
+        self.assertTrue(restored.outbox.recall_blocked())
+        args = (self.home, self.client.settings.url, COLLECTION)
+        with self.assertRaises(BrainBroError):
+            recover(*args, confirm_reconciled=True)
+        self.store.replay()
+        self.assertEqual(recover(*args), {"recall_blocked": True, "pending": 0})
+        self.assertEqual(
+            recover(*args, confirm_reconciled=True), {"recall_blocked": False, "pending": 0}
+        )
+        self.assertEqual(restored.search("uv"), [])
+
+    def test_missing_or_malformed_guard_fails_closed(self):
+        self.store.outbox.guard_path.write_bytes(b"invalid")
+        with self.assertRaises(BrainBroError):
+            self.store.search("uv")
+        self.store.outbox.guard_path.unlink()
+        with self.assertRaises(BrainBroError):
+            self.store.search("uv")
+        restored = MemoryStore(self.client, self.home, primary=False)
+        self.assertTrue(restored.sync_status()["recall_blocked"])
+        with self.assertRaises(BrainBroError):
+            restored.search("uv")
+        with self.assertRaises(BrainBroError):
+            recover(self.home, self.client.settings.url, COLLECTION)
+
+    def test_guard_blocks_in_flight_search_response(self):
+        original = self.client.call
+
+        def block_during_search(name, args):
+            result = original(name, args)
+            if name == "memory_search":
+                self.store.block_recall()
+            return result
+
+        self.client.call = block_during_search
+        with self.assertRaises(BrainBroError):
+            self.store.search("uv")
+
+    def test_queue_metadata_and_pagination(self):
+        self.store.remember("memory", "First private value")
+        self.store.forget("user", "Second private value")
+        page = self.store.queue_page(offset=0, limit=1)
+        self.assertEqual(page["next_offset"], 1)
+        self.assertEqual(page["items"][0]["action"], "add")
+        self.assertNotIn("private value", json.dumps(page))
+        page = self.store.queue_page(offset=1, limit=1)
+        self.assertEqual(page["items"][0]["target"], "user")
+        self.assertIsNone(page["next_offset"])
+
+    def test_lost_database_with_surviving_guard_blocks_recall(self):
+        self.store.forget("memory", "Uses uv")
+        self.store.outbox.path.unlink()
+        restored = MemoryStore(self.client, self.home, primary=False)
+        self.assertTrue(restored.sync_status()["recall_blocked"])
+        with self.assertRaises(BrainBroError):
+            restored.search("uv")

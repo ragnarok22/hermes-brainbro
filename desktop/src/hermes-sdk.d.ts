@@ -11,6 +11,7 @@ declare module '@hermes/plugin-sdk' {
   }
 
   export interface PluginContext {
+    os?: { openExternal(url: string): Promise<boolean> }
     registerSettingsPage?(page: {
       id: string
       title: string

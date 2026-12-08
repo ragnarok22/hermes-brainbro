@@ -137,8 +137,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: ragnarok22/brainbro
-          # Companion PR #1; update only to an explicitly reviewed commit.
-          ref: 6a1f0beee6c6cfb22efb36f541f50ffed0376bad
+          # Optional browsing contract in the fork; pin reviewed commits.
+          ref: 952ab3a1f3806a7bf616fc55e8b1bc7a511c2e3b
           path: brainbro-upstream
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

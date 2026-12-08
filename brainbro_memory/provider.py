@@ -204,7 +204,7 @@ class BrainBroMemoryProvider(MemoryProvider):
             if tool_name == "brainbro_status":
                 status = session.store.status()
                 if session.recall_disabled:
-                    status.update(ready=False, recall_disabled=True)
+                    status.update(ready=False, recall_disabled=True, recall_blocked=True)
                 return json.dumps(status)
             if tool_name == "brainbro_search":
                 if session.recall_disabled:
@@ -249,6 +249,7 @@ class BrainBroMemoryProvider(MemoryProvider):
                         "Skipping BrainBro mutation without authoritative previous content."
                     )
                     session.recall_disabled = True
+                    session.store.block_recall()
                     return
                 if action == "replace":
                     session.store.replace(target, previous, content)
@@ -259,6 +260,10 @@ class BrainBroMemoryProvider(MemoryProvider):
                 "BrainBro local queue unavailable; external recall disabled for this session."
             )
             session.recall_disabled = True
+            try:
+                session.store.block_recall()
+            except BrainBroError:
+                logger.error("BrainBro recall guard unavailable; administrator review required.")
 
     def sync_turn(self, user_content, assistant_content, **kwargs):
         session = self._active_session()

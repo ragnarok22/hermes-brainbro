@@ -236,3 +236,82 @@ test('connection settings report queue status and only retry on explicit confirm
     { spawnPriority: 'foreground' },
   )
 })
+
+test('browses pages and opens a scoped full note only on explicit request', async () => {
+  const id = '00000000-0000-0000-0000-000000000001'
+  const note = {
+    id,
+    title: 'Saved notebook',
+    body: 'Excerpt',
+    url: `https://brainbro.example/notes/${id}`,
+  }
+  host.requestProfile
+    .mockResolvedValueOnce({ success: true, items: [note], next_offset: 10 })
+    .mockResolvedValueOnce({
+      success: true,
+      ...note,
+      body: 'Complete note body',
+      truncated: false,
+    })
+    .mockResolvedValueOnce({ success: true, items: [], next_offset: null })
+    .mockResolvedValueOnce({ success: true, remote_organized_notes: 12 })
+  const openNote = vi.fn().mockResolvedValue(true)
+  render(<App openNote={openNote} />)
+  await choose('This device')
+  expect(host.requestProfile).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Browse collection' }))
+  await screen.findByText('Excerpt')
+  fireEvent.click(screen.getByRole('button', { name: 'Read full note' }))
+  await screen.findByText('Complete note body')
+  expect(openNote).not.toHaveBeenCalled()
+  fireEvent.click(screen.getByRole('button', { name: 'Open in BrainBro' }))
+  await waitFor(() => expect(openNote).toHaveBeenCalledWith(note.url))
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+  await screen.findByText('No visible notes on this page.')
+  fireEvent.click(screen.getByRole('button', { name: 'Load statistics' }))
+  await screen.findByText(/Organized notes on server: 12/)
+  expect(host.requestProfile.mock.calls.map((call) => call[1])).toEqual([
+    'plugin.brainbro.desktop.list',
+    'plugin.brainbro.desktop.detail',
+    'plugin.brainbro.desktop.list',
+    'plugin.brainbro.desktop.stats',
+  ])
+})
+
+test('shows blocked recall and only queue metadata', async () => {
+  host.requestProfile
+    .mockResolvedValueOnce({
+      success: true,
+      sync: {
+        writes_enabled: true,
+        pending: 1,
+        recall_blocked: true,
+        last_sync_error: null,
+      },
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      items: [
+        {
+          sequence: 1,
+          operation_id: 'one',
+          action: 'remove',
+          target: 'user',
+          last_error: 'tool_refused',
+        },
+      ],
+      next_offset: null,
+    })
+  render(<App view="connection" />)
+  await choose('This device')
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh queue' }))
+  await screen.findByText(/Blocked — administrator reconciliation required/)
+  fireEvent.click(
+    screen.getByRole('button', { name: 'Inspect pending operations' }),
+  )
+  await screen.findByText('#1 · remove · user')
+  expect(host.requestProfile.mock.calls.map((call) => call[1])).toEqual([
+    'plugin.brainbro.desktop.sync_status',
+    'plugin.brainbro.desktop.queue_page',
+  ])
+})

@@ -35,7 +35,5 @@ and endpoints with private hostnames out of reports.
   not store them or receive the token. Anyone authorized to use that agent's
   plugin RPC can search its configured collection.
 
-A local mutation failure disables recall in the affected provider session. Other
-sessions, including Desktop, cannot rely on that in-memory flag; reconcile state
-before restarting or searching from another session. Tombstones suppress exact
+A preallocated private recall guard is marked dirty before local remove/replace commits. If a mutation cannot be recorded, the guard remains dirty across restart and Desktop; external recall fails closed. Only an offline host administrator may clear the guard after manual reconciliation and an empty queue. A total filesystem failure, a crash before Hermes invokes the mutation hook, or loss/restoration of local state requires independent reconciliation. Native settings require a different token for a changed endpoint and write .env with mode 0600; direct CLI/file edits remain administrator-owned. Tombstones suppress exact
 managed note identities, not manually copied or edited notes or direct BrainBro access.

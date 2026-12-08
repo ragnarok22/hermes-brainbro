@@ -1,0 +1,56 @@
+"""Offline administrator utility; no agent-facing recovery override."""
+
+import argparse
+import json
+from pathlib import Path
+from types import SimpleNamespace
+from uuid import UUID
+
+from .client import BrainBroError
+from .outbox import Outbox, fingerprint
+
+
+def recover(home, endpoint, collection, *, confirm_reconciled=False):
+    # Do not create state when an administrator mistypes the profile or scope.
+    home = Path(home).resolve(strict=True)
+    collection = str(UUID(collection))
+    scope = fingerprint(endpoint + "\n" + collection)
+    directory = home / "brainbro-memory"
+    for suffix in (".sqlite3", ".guard"):
+        path = directory / (scope + suffix)
+        if not path.is_file() or path.is_symlink():
+            raise BrainBroError("No existing local state for the supplied profile and scope.")
+    outbox = Outbox(home, SimpleNamespace(url=endpoint, collection_id=collection))
+    if confirm_reconciled:
+        outbox.clear_recall_after_reconciliation()
+    return {
+        "recall_blocked": outbox.recall_blocked(),
+        "pending": outbox.pending(),
+    }
+
+
+def main():
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--home", required=True)
+    parser.add_argument("--endpoint", required=True)
+    parser.add_argument("--collection", required=True)
+    parser.add_argument(
+        "--confirm-reconciled",
+        action="store_true",
+        help="After stopping Hermes and manually reconciling native and remote memory, clear recall.",
+    )
+    args = parser.parse_args()
+    try:
+        result = recover(
+            args.home,
+            args.endpoint,
+            args.collection,
+            confirm_reconciled=args.confirm_reconciled,
+        )
+    except (ValueError, OSError, BrainBroError):
+        parser.exit(1, "Recovery refused. Check the profile scope and pending operations.\n")
+    print(json.dumps(result))
+
+
+if __name__ == "__main__":
+    main()
