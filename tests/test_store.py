@@ -93,6 +93,9 @@ class FakeClient:
             assert args["version"] == item["version"]
             for change in args["replace"]:
                 item["body"] = item["body"].replace(change["old_text"], change["new_text"], 1)
+            if "title" in args:
+                item["title"] = args["title"].strip()
+            item["excerpt"] = item["body"][:300]
             item["version"] = str(uuid4())
             result = dict(item)
         elif name == "archive":
@@ -218,8 +221,101 @@ def test_edit_preserves_user_changes_and_recovers_lost_reply(pair):
     assert store.outbox.mapped(fact_key("memory", "Uses Ruff")) == item_id
     assert store.outbox.mapped(fact_key("memory", "Uses uv")) is None
     assert item["title"] == "User's title"
-    assert len([args for name, args in client.calls if name == "edit_note"]) == 1
+    edits = [args for name, args in client.calls if name == "edit_note"]
+    assert len(edits) == 1 and "title" not in edits[0]
     assert store.detail(item_id)["body"] == item["body"]
+
+
+@pytest.mark.parametrize("lost_reply", [False, True])
+def test_replace_updates_generated_title(pair, tmp_path, lost_reply):
+    client, store = pair
+    item_id = save(store, "Lives in Paris")
+    if lost_reply:
+        client.lose = "edit_note"
+    store.replace("memory", "Lives in Paris", "Lives in Rome")
+    assert store.search("Paris") == []
+    if lost_reply:
+        assert not store.replay()
+        assert store.outbox.pending() == 1
+        assert store.search("Paris") == []
+        store = MemoryStore(client, tmp_path, primary=True)
+    assert store.replay()
+    assert store.outbox.pending() == 0
+    assert store.outbox.mapped(fact_key("memory", "Lives in Rome")) == item_id
+    assert store.search("Rome") == [
+        {"id": item_id, "title": "Lives in Rome", "body": "Lives in Rome"}
+    ]
+    assert store.detail(item_id)["title"] == "Lives in Rome"
+    assert store.browse(offset=0, limit=1)["items"][0]["title"] == "Lives in Rome"
+    edits = [args for name, args in client.calls if name == "edit_note"]
+    assert len(edits) == 1 and edits[0]["title"] == "Lives in Rome"
+
+
+def test_replace_matches_truncated_normalized_title(pair):
+    client, store = pair
+    old = "x" * 99 + "   old fact"
+    new = "Corrected\n\n   fact"
+    item_id = save(store, old)
+    assert client.notes[item_id]["title"] == "x" * 99
+    store.replace("memory", old, new)
+    assert store.replay()
+    assert client.notes[item_id]["title"] == "Corrected fact"
+    assert client.notes[item_id]["body"] == new
+
+
+def test_edit_cannot_acknowledge_body_without_title(pair):
+    client, store = pair
+    item_id = save(store, "Lives in Paris")
+    original = client.call
+
+    def partial_edit(name, args):
+        if name == "edit_note":
+            args = {key: value for key, value in args.items() if key != "title"}
+        return original(name, args)
+
+    client.call = partial_edit
+    store.replace("memory", "Lives in Paris", "Lives in Rome")
+    assert not store.replay()
+    error_code(store, ErrorCode.RECONCILIATION_REQUIRED)
+    assert client.notes[item_id]["body"] == "Lives in Rome"
+    assert client.notes[item_id]["title"] == "Lives in Paris"
+    assert not store.replay()
+    assert store.outbox.pending() == 1
+    assert store.search("Paris") == []
+    assert len([args for name, args in client.calls if name == "edit_note"]) == 1
+
+
+def test_lost_edit_reply_does_not_overwrite_later_title(pair, tmp_path):
+    client, store = pair
+    item_id = save(store)
+    client.lose = "edit_note"
+    store.replace("memory", "Uses uv", "Uses Ruff")
+    assert not store.replay()
+    client.notes[item_id].update(title="Renamed by user", version="human-edit")
+    restored = MemoryStore(client, tmp_path, primary=True)
+    assert not restored.replay()
+    error_code(restored, ErrorCode.RECONCILIATION_REQUIRED)
+    assert restored.outbox.pending() == 1
+    assert client.notes[item_id]["title"] == "Renamed by user"
+    assert len([args for name, args in client.calls if name == "edit_note"]) == 1
+
+
+def test_old_body_only_attempt_requires_reconciliation(pair):
+    client, store = pair
+    save(store)
+    client.fail = "edit_note"
+    store.replace("memory", "Uses uv", "Uses Ruff")
+    assert not store.replay()
+    with store.outbox.transaction() as db:
+        raw = db.execute("SELECT plan FROM attempt").fetchone()[0]
+        plan = json.loads(raw)
+        for key in ("before_title", "after_title", "update_title"):
+            del plan[key]
+        db.execute("UPDATE attempt SET plan=?", (json.dumps(plan),))
+    client.fail = None
+    assert not store.replay()
+    error_code(store, ErrorCode.RECONCILIATION_REQUIRED)
+    assert store.outbox.pending() == 1
 
 
 @pytest.mark.parametrize("change", ["rewritten", "published", "shared"])

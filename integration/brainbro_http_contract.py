@@ -68,12 +68,20 @@ def test_real_http_contract(live_server, user, tmp_path):
     assert restored.remember("memory", "Synthetic distinctive fact", explicit=True)["synced"]
     assert CaptureKey.objects.filter(token=token).count() == 1
 
+    # Generated titles must not retain a replaced fact.
+    restored.replace("memory", "Synthetic distinctive fact", "Synthetic intermediate fact")
+    assert restored.search("distinctive") == []
+    assert restored.replay()
+    assert Item.objects.get(pk=item_id).title == "Synthetic intermediate fact"
+    assert restored.search("intermediate")[0]["title"] == "Synthetic intermediate fact"
+    assert restored.detail(item_id)["title"] == "Synthetic intermediate fact"
+
     # A user may rename a note and add their own text. Replace only our fact.
     Item.objects.filter(pk=item_id).update(
-        title="User title", body="Synthetic distinctive fact\nUser addition"
+        title="User title", body="Synthetic intermediate fact\nUser addition"
     )
-    restored.replace("memory", "Synthetic distinctive fact", "Synthetic replacement fact")
-    assert restored.search("distinctive") == []
+    restored.replace("memory", "Synthetic intermediate fact", "Synthetic replacement fact")
+    assert restored.search("intermediate") == []
     assert restored.replay()
     item = Item.objects.get(pk=item_id)
     assert item.title == "User title"

@@ -30,6 +30,12 @@ def normalize_query(query):
     return " ".join(query.split())[:500]
 
 
+def generated_title(text):
+    # Match the server's whitespace trimming even when the 100-character
+    # boundary falls on a space.
+    return " ".join(text.split())[:100].rstrip()
+
+
 def checked_text(text):
     if not isinstance(text, str) or not 1 <= len(text.strip()) <= MAX_MEMORY_CHARS:
         raise BrainBroError("Memory must contain 1–4000 characters.")
@@ -252,13 +258,30 @@ class MemoryStore:
         if body.count(old) != 1:
             raise conflict()
         updated = body.replace(old, payload["text"], 1)
+        title = item["title"]
+        # Rename only a title that still matches the one generated for this
+        # fact. Preserve titles chosen independently by the user.
+        new_title = generated_title(payload["text"]) if title == generated_title(old) else title
         return {
             "kind": "edit",
             "id": item_id,
             "version": version,
             "before": fingerprint(body),
             "after": fingerprint(updated),
+            "before_title": fingerprint(title),
+            "after_title": fingerprint(new_title),
+            "update_title": new_title != title,
         }
+
+    @staticmethod
+    def _matches_edit(item, plan, phase):
+        body, title = item.get("body"), item.get("title")
+        return (
+            isinstance(body, str)
+            and isinstance(title, str)
+            and fingerprint(body) == plan[phase]
+            and fingerprint(title) == plan[f"{phase}_title"]
+        )
 
     def _send(self, operation, payload):
         if self.outbox.migration_required():
@@ -282,7 +305,7 @@ class MemoryStore:
                 "capture",
                 {
                     "kind": "note",
-                    "title": " ".join(payload["text"].split())[:100],
+                    "title": generated_title(payload["text"]),
                     "text": payload["text"],
                     "collection_id": self.settings.collection_id,
                     "idempotency_key": operation,
@@ -294,28 +317,30 @@ class MemoryStore:
         item_id = plan["id"]
         item = self._get_managed(item_id, scope)
         if kind == "edit":
-            # Lost response: if the exact planned body is already present,
-            # acknowledge locally without re-applying the partial replacement.
-            if fingerprint(item["body"]) == plan["after"]:
+            # Older in-flight plans did not record titles. We cannot prove
+            # their outcome, so keep them queued for manual reconciliation.
+            if not {"before_title", "after_title", "update_title"} <= plan.keys():
+                raise reconciliation()
+            # A lost response is acknowledged only if both planned fields
+            # match. Never replay over an intervening user edit.
+            if self._matches_edit(item, plan, "after"):
                 return {"applied": True, "id": item_id}
-            if (
-                self._version(item) != plan["version"]
-                or fingerprint(item["body"]) != plan["before"]
+            if self._version(item) != plan["version"] or not self._matches_edit(
+                item, plan, "before"
             ):
                 raise conflict()
-            updated = self.client.call(
-                "edit_note",
-                {
-                    "id": item_id,
-                    "version": plan["version"],
-                    "replace": [{"old_text": payload["previous"], "new_text": payload["text"]}],
-                },
-            )
+            arguments = {
+                "id": item_id,
+                "version": plan["version"],
+                "replace": [{"old_text": payload["previous"], "new_text": payload["text"]}],
+            }
+            if plan["update_title"]:
+                arguments["title"] = generated_title(payload["text"])
+            updated = self.client.call("edit_note", arguments)
             if (
                 uuid(updated.get("id")) != item_id
                 or not self.api.visible_note(updated, scope)
-                or not isinstance(updated.get("body"), str)
-                or fingerprint(updated["body"]) != plan["after"]
+                or not self._matches_edit(updated, plan, "after")
             ):
                 raise conflict()
             return {"applied": True, "id": item_id}
