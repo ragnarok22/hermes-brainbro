@@ -13,6 +13,7 @@ class Settings:
     timeout: float = 3.0
     limit: int = 5
     mode: str = "recall-only"
+    min_score: float = 0.5
 
     @classmethod
     def from_reader(cls, read):
@@ -50,6 +51,12 @@ class Settings:
             raise ValueError(
                 "Timeout must be 0.25–15 seconds; recall limit must be a whole number from 1 to 10."
             ) from None
+        try:
+            min_score = float(read("BRAINBRO_MIN_SCORE") or "0.5")
+            if not 0 <= min_score <= 1:
+                raise ValueError
+        except ValueError:
+            raise ValueError("Minimum relevance score must be between 0 and 1.") from None
         mode = (read("BRAINBRO_MODE") or "recall-only").strip()
         if mode not in {"recall-only", "read-write"}:
             raise ValueError("Invalid BrainBro mode.")
@@ -57,7 +64,7 @@ class Settings:
             collection_id = str(UUID(collection))
         except ValueError:
             raise ValueError("Invalid BrainBro collection UUID.") from None
-        return cls(url, token, collection_id, timeout, limit, mode)
+        return cls(url, token, collection_id, timeout, limit, mode, min_score)
 
 
 def schema():
@@ -92,6 +99,12 @@ def schema():
             "description": "Per-request timeout in seconds (0.25–15)",
             "env_var": "BRAINBRO_TIMEOUT",
             "default": "3",
+        },
+        {
+            "key": "min_score",
+            "description": "Minimum automatic recall relevance (0–1)",
+            "env_var": "BRAINBRO_MIN_SCORE",
+            "default": "0.5",
         },
         {
             "key": "recall_limit",

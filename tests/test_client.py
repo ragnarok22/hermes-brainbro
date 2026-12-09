@@ -30,6 +30,8 @@ class FakeOpener:
             return Response({}, status=202)
         if message["method"] == "initialize":
             result = {"protocolVersion": "2025-11-25"}
+        elif message["method"] == "tools/list":
+            result = {"tools": [{"name": "search_items"}, {"name": "get_items"}]}
         elif self.error:
             result = {"isError": True, "content": [{"type": "text", "text": "private"}]}
         elif self.text_only:
@@ -56,6 +58,10 @@ class ClientTests(unittest.TestCase):
             [message["method"] for message in self.opener.messages],
             ["initialize", "notifications/initialized", "tools/call", "tools/call"],
         )
+
+    def test_tool_discovery(self):
+        self.assertEqual(self.client.tools(), {"search_items", "get_items"})
+        self.assertEqual(self.opener.messages[-1]["method"], "tools/list")
 
     def test_legacy_text(self):
         self.opener.text_only = True

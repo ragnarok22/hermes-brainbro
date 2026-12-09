@@ -1,18 +1,16 @@
-"""Scoped BrainBro contract; native Hermes memory remains authoritative."""
+"""Hermes memory on BrainBro’s official, collection-scoped MCP API."""
 
-import hashlib
 import logging
 import time
 from urllib.parse import urlsplit, urlunsplit
-from uuid import UUID
 
 from .client import BrainBroError, ErrorCode
-from .outbox import Outbox, fingerprint
+from .official import OfficialAPI, conflict, invalid, rows, uuid
+from .outbox import Outbox, fact_key, fingerprint, reconciliation
 
 logger = logging.getLogger(__name__)
 MAX_MEMORY_CHARS = 4000
 MAX_RECALL_CHARS = 6000
-PROVENANCE = "\n\nSaved from a conversation in Hermes Agent."
 
 STATUS_ERRORS = {
     ErrorCode.CONNECTION_FAILED: "Could not connect to BrainBro.",
@@ -21,7 +19,10 @@ STATUS_ERRORS = {
     ErrorCode.SERVER_ERROR: "BrainBro returned a server error.",
     ErrorCode.INVALID_RESPONSE: "BrainBro returned an unsupported status response.",
     ErrorCode.TOOL_REFUSED: "BrainBro refused to verify access to the configured collection.",
-    ErrorCode.COLLECTION_MISMATCH: "BrainBro returned a different collection than configured.",
+    ErrorCode.COLLECTION_MISMATCH: "The configured collection is not accessible.",
+    ErrorCode.UNSCOPED_CREDENTIAL: "Limit the BrainBro connection to the configured collection.",
+    ErrorCode.UNSUPPORTED_FEATURE: "Update BrainBro to a release with the official scoped MCP tools.",
+    ErrorCode.RECONCILIATION_REQUIRED: "Local memory requires administrator reconciliation.",
 }
 
 
@@ -29,10 +30,10 @@ def normalize_query(query):
     return " ".join(query.split())[:500]
 
 
-def memory_title(target, text):
-    digest = hashlib.sha256(text.strip().encode("utf-8")).hexdigest()[:16]
-    snippet = " ".join(text.split())[:75]
-    return f"Hermes memory ({target}, {digest}): {snippet}"
+def generated_title(text):
+    # Match the server's whitespace trimming even when the 100-character
+    # boundary falls on a space.
+    return " ".join(text.split())[:100].rstrip()
 
 
 def checked_text(text):
@@ -47,10 +48,8 @@ class MemoryStore:
         self.settings = client.settings
         self.writable = primary and self.settings.mode == "read-write"
         self.outbox = Outbox(home, self.settings)
+        self.api = OfficialAPI(client)
         self._local_sync_failed = False
-
-    def _call(self, name, arguments):
-        return self.client.call(name, {"collection_id": self.settings.collection_id, **arguments})
 
     def block_recall(self):
         self.outbox.block_recall()
@@ -59,8 +58,12 @@ class MemoryStore:
         """Read just the queue summary, including the current head's persisted error."""
         try:
             pending, last_error = self.outbox.sync_status()
+            migration_required = self.outbox.migration_required()
+            if migration_required:
+                last_error = ErrorCode.RECONCILIATION_REQUIRED.value
         except BrainBroError:
             pending, last_error = None, ErrorCode.LOCAL_STATE_UNAVAILABLE.value
+            migration_required = None
         if self._local_sync_failed:
             last_error = ErrorCode.LOCAL_STATE_UNAVAILABLE.value
         return {
@@ -70,6 +73,7 @@ class MemoryStore:
             "local_queue_available": pending is not None,
             "last_sync_failed": last_error is not None,
             "last_sync_error": last_error,
+            "migration_required": migration_required,
             "recall_blocked": self.outbox.recall_blocked(),
         }
 
@@ -78,20 +82,9 @@ class MemoryStore:
         local["collection_id"] = self.settings.collection_id
         start = time.monotonic()
         try:
-            remote = self._call("memory_status", {})
-            contract = remote.get("contract")
-            if (
-                type(contract) is not int
-                or contract != 1
-                or not isinstance(remote.get("writable"), bool)
-            ):
-                raise BrainBroError(
-                    "Unsupported scoped memory contract.", code=ErrorCode.INVALID_RESPONSE
-                )
-            if remote.get("collection_id") != self.settings.collection_id:
-                raise BrainBroError("Unexpected collection ID.", code=ErrorCode.COLLECTION_MISMATCH)
+            _, writable = self.api.verify()
         except BrainBroError as exc:
-            # Contract v1 only refuses memory_status at the tool level after authenticating.
+            # Scope/capability errors occur after an authenticated response.
             return {
                 **local,
                 "connected": False,
@@ -102,6 +95,9 @@ class MemoryStore:
                 "authenticated": {
                     ErrorCode.AUTHENTICATION_REJECTED: False,
                     ErrorCode.TOOL_REFUSED: True,
+                    ErrorCode.COLLECTION_MISMATCH: True,
+                    ErrorCode.UNSCOPED_CREDENTIAL: True,
+                    ErrorCode.UNSUPPORTED_FEATURE: True,
                 }.get(exc.code),
                 "collection_verified": False,
                 "server_writable": None,
@@ -120,13 +116,14 @@ class MemoryStore:
             "reachable": True,
             "authenticated": True,
             "collection_verified": True,
-            "server_writable": remote["writable"],
+            "server_writable": writable,
             "ready": (
                 local["local_queue_available"]
                 and not local["recall_blocked"]
-                and (not self.writable or remote["writable"])
+                and local["last_sync_error"] != ErrorCode.RECONCILIATION_REQUIRED.value
+                and (not self.writable or writable)
             ),
-            "features": self._features(remote),
+            "features": ["browse", "detail", "stats"],
             "latency_ms": round((time.monotonic() - start) * 1000),
         }
 
@@ -135,22 +132,36 @@ class MemoryStore:
         if not query:
             return []
         self.outbox.ensure_recall()
-        result = self._call("memory_search", {"query": query, "limit": self.settings.limit})
-        items = result.get("items")
-        if not isinstance(items, list) or len(items) > self.settings.limit:
-            raise BrainBroError("Invalid scoped search response.")
+        scope, _ = self.api.verify()
+        limit = min(100, self.settings.limit * 3)
+        result = self.client.call(
+            "search_items",
+            {"collection_id": self.settings.collection_id, "query": query, "limit": limit},
+        )
+        candidates = []
+        for item in rows(result, "items", limit):
+            score = item.get("score")
+            if type(score) not in (int, float) or not 0 <= score <= 1:
+                raise invalid()
+            if score >= self.settings.min_score and self.api.visible_note(item, scope):
+                candidates.append(uuid(item["id"]))
+        ids = list(dict.fromkeys(candidates))[: self.settings.limit]
         notes = []
-        for item in items:
-            if not isinstance(item, dict):
-                raise BrainBroError("Invalid scoped note.")
-            try:
-                item_id = str(UUID(item["id"]))
-                title, body = item["title"], item["body"]
-                if not isinstance(title, str) or not isinstance(body, str):
-                    raise ValueError
-            except (KeyError, TypeError, ValueError, AttributeError):
-                raise BrainBroError("Invalid scoped note.") from None
-            notes.append({"id": item_id, "title": title, "body": body})
+        if ids:
+            response = self.client.call("get_items", {"ids": ids})
+            found = {}
+            for item in rows(response, "items", len(ids)):
+                item_id = uuid(item.get("id"))
+                if item_id not in ids or item_id in found:
+                    raise invalid()
+                found[item_id] = item
+            missing = response.get("missing")
+            if not isinstance(missing, list) or set(map(uuid, missing)) != set(ids) - found.keys():
+                raise invalid()
+            for item_id in ids:
+                item = found.get(item_id)
+                if item and self.api.visible_note(item, scope):
+                    notes.append(self._note(item, "body"))
         remaining = MAX_RECALL_CHARS
         output = []
         for note in self.outbox.filter_visible(notes):
@@ -162,89 +173,188 @@ class MemoryStore:
                 break
         return output
 
-    @staticmethod
-    def _features(status):
-        features = status.get("features", [])
-        if not isinstance(features, list):
-            return []
-        return [name for name in ("browse", "detail", "stats") if name in features]
-
-    def _feature_call(self, feature, method, arguments):
-        self.outbox.ensure_recall()
-        status = self.status()
-        if not status["connected"]:
-            raise BrainBroError("Could not verify the scoped connection.")
-        if feature not in status["features"]:
-            raise BrainBroError(
-                "This backend does not support the requested browsing feature.",
-                code=ErrorCode.UNSUPPORTED_FEATURE,
-            )
-        return self._call(method, arguments)
-
-    def _note(self, item, *, body_limit):
-        try:
-            note_id = str(UUID(item["id"]))
-            title, body = item["title"], item["body"]
-            if not isinstance(title, str) or not isinstance(body, str) or len(body) > body_limit:
-                raise ValueError
-        except (KeyError, TypeError, ValueError, AttributeError):
-            raise BrainBroError("Invalid scoped note.", code=ErrorCode.INVALID_RESPONSE) from None
-        # Use the administrator-configured origin, not a URL supplied by a note.
+    def _note(self, item, body_field):
+        note_id = uuid(item.get("id"))
+        title = item.get("title")
+        body = item.get(body_field, "" if body_field == "excerpt" else None)
+        if not isinstance(title, str) or not isinstance(body, str):
+            raise invalid()
         endpoint = urlsplit(self.settings.url)
         url = urlunsplit((endpoint.scheme, endpoint.netloc, f"/notes/{note_id}", "", ""))
         return {"id": note_id, "title": title, "body": body, "url": url}
 
     def browse(self, *, offset, limit):
-        result = self._feature_call("browse", "memory_list", {"offset": offset, "limit": limit})
-        items, next_offset = result.get("items"), result.get("next_offset")
-        if (
-            not isinstance(items, list)
-            or len(items) > limit
-            or (
-                next_offset is not None
-                and (type(next_offset) is not int or next_offset != offset + limit)
-            )
-        ):
-            raise BrainBroError("Invalid scoped page.", code=ErrorCode.INVALID_RESPONSE)
-        notes = [self._note(item, body_limit=2000) for item in items]
+        self.outbox.ensure_recall()
+        scope, _ = self.api.verify()
+        items, total = self.api.page(offset, limit)
+        notes = [
+            self._note(item, "excerpt") for item in items if self.api.visible_note(item, scope)
+        ]
+        next_offset = offset + limit if offset + limit < total else None
         return {"items": self.outbox.filter_visible(notes), "next_offset": next_offset}
 
     def detail(self, note_id):
-        result = self._feature_call("detail", "memory_detail", {"id": note_id})
-        note = self._note(result, body_limit=100000)
-        if note["id"] != note_id or type(result.get("truncated")) is not bool:
-            raise BrainBroError("Invalid scoped detail.", code=ErrorCode.INVALID_RESPONSE)
+        self.outbox.ensure_recall()
+        scope, _ = self.api.verify()
+        item = self.api.get(note_id, scope)
+        note = self._note(item, "body")
         if not self.outbox.filter_visible([note]):
             raise BrainBroError("This note is suppressed locally.", code=ErrorCode.RECALL_BLOCKED)
-        return {**note, "truncated": result["truncated"]}
+        body = note["body"]
+        return {**note, "body": body[:100000], "truncated": len(body) > 100000}
 
     def stats(self):
-        result = self._feature_call("stats", "memory_stats", {})
-        count = result.get("organized_notes")
-        if type(count) is not int or count < 0:
-            raise BrainBroError("Invalid scoped statistics.", code=ErrorCode.INVALID_RESPONSE)
         self.outbox.ensure_recall()
-        return {"remote_organized_notes": count, "pending": self.outbox.pending()}
+        self.api.verify()
+        _, count = self.api.page(0, 1)
+        self.outbox.ensure_recall()
+        return {"remote_organized_items": count, "pending": self.outbox.pending()}
 
     def queue_page(self, *, offset, limit):
         return self.outbox.queue_summary(offset=offset, limit=limit)
 
+    def _get_managed(self, item_id, scope):
+        try:
+            return self.api.get(item_id, scope, mutation=True)
+        except BrainBroError as exc:
+            if exc.code == ErrorCode.TOOL_REFUSED:
+                raise reconciliation() from None
+            raise
+
+    @staticmethod
+    def _version(item):
+        value = item.get("version")
+        if not isinstance(value, str) or not value or len(value) > 64:
+            raise invalid()
+        return value
+
+    def _make_plan(self, payload, scope):
+        action = payload["action"]
+        identity = payload["identity"]
+        existing_id = self.outbox.mapped(identity)
+        if action == "add" and existing_id:
+            # A user may have renamed or edited the mapped note. Never make
+            # a duplicate or overwrite it just because Hermes repeats a fact.
+            self.api.get(existing_id, scope)
+            return {"kind": "existing", "id": existing_id}
+        previous = payload.get("hide")
+        item_id = self.outbox.mapped(previous) if previous else None
+        if action == "remove" and not item_id:
+            # Only archive a UUID created/bound by this profile.
+            return {"kind": "absent"}
+        if action == "replace" and existing_id and item_id != existing_id:
+            raise conflict()
+        if not item_id:
+            return {"kind": "capture"}
+        item = self._get_managed(item_id, scope)
+        body = item["body"]
+        version = self._version(item)
+        if action == "remove":
+            # Archiving a user's expanded/rewritten note requires a human.
+            if body != payload["text"]:
+                raise conflict()
+            return {"kind": "archive", "id": item_id, "version": version}
+        old = payload["previous"]
+        if body.count(old) != 1:
+            raise conflict()
+        updated = body.replace(old, payload["text"], 1)
+        title = item["title"]
+        # Rename only a title that still matches the one generated for this
+        # fact. Preserve titles chosen independently by the user.
+        new_title = generated_title(payload["text"]) if title == generated_title(old) else title
+        return {
+            "kind": "edit",
+            "id": item_id,
+            "version": version,
+            "before": fingerprint(body),
+            "after": fingerprint(updated),
+            "before_title": fingerprint(title),
+            "after_title": fingerprint(new_title),
+            "update_title": new_title != title,
+        }
+
+    @staticmethod
+    def _matches_edit(item, plan, phase):
+        body, title = item.get("body"), item.get("title")
+        return (
+            isinstance(body, str)
+            and isinstance(title, str)
+            and fingerprint(body) == plan[phase]
+            and fingerprint(title) == plan[f"{phase}_title"]
+        )
+
     def _send(self, operation, payload):
-        result = self._call("memory_apply", {"operation_id": operation, **payload})
-        if result.get("applied") is not True:
-            raise BrainBroError(
-                "Memory operation not acknowledged.", code=ErrorCode.INVALID_RESPONSE
+        if self.outbox.migration_required():
+            raise reconciliation()
+        scope, writable = self.api.verify()
+        if not writable:
+            raise BrainBroError("BrainBro refused writes.", code=ErrorCode.TOOL_REFUSED)
+        credential = fingerprint("credential\n" + self.settings.token)
+        previous_attempt = self.outbox.attempted(operation)
+        plan = previous_attempt or self._make_plan(payload, scope)
+        kind = plan["kind"]
+        if kind == "existing":
+            return {"applied": True, "id": plan["id"]}
+        if kind == "absent":
+            return {"applied": True}
+        # The stable operation UUID is the official capture idempotency key.
+        # All mutating intents are committed before making the remote call.
+        plan = self.outbox.begin_attempt(operation, credential, plan)
+        if kind == "capture":
+            item = self.client.call(
+                "capture",
+                {
+                    "kind": "note",
+                    "title": generated_title(payload["text"]),
+                    "text": payload["text"],
+                    "collection_id": self.settings.collection_id,
+                    "idempotency_key": operation,
+                },
             )
-        if payload["action"] != "remove":
-            try:
-                UUID(result["id"])
-            except (KeyError, ValueError, TypeError, AttributeError):
-                raise BrainBroError(
-                    "Memory operation has no verified item ID.", code=ErrorCode.INVALID_RESPONSE
-                ) from None
-        elif not isinstance(result.get("archived"), bool):
-            raise BrainBroError("Memory removal not verified.", code=ErrorCode.INVALID_RESPONSE)
-        return result
+            if not self.api.visible_note(item, scope):
+                raise conflict()
+            return {"applied": True, "id": uuid(item["id"])}
+        item_id = plan["id"]
+        item = self._get_managed(item_id, scope)
+        if kind == "edit":
+            # Older in-flight plans did not record titles. We cannot prove
+            # their outcome, so keep them queued for manual reconciliation.
+            if not {"before_title", "after_title", "update_title"} <= plan.keys():
+                raise reconciliation()
+            # A lost response is acknowledged only if both planned fields
+            # match. Never replay over an intervening user edit.
+            if self._matches_edit(item, plan, "after"):
+                return {"applied": True, "id": item_id}
+            if self._version(item) != plan["version"] or not self._matches_edit(
+                item, plan, "before"
+            ):
+                raise conflict()
+            arguments = {
+                "id": item_id,
+                "version": plan["version"],
+                "replace": [{"old_text": payload["previous"], "new_text": payload["text"]}],
+            }
+            if plan["update_title"]:
+                arguments["title"] = generated_title(payload["text"])
+            updated = self.client.call("edit_note", arguments)
+            if (
+                uuid(updated.get("id")) != item_id
+                or not self.api.visible_note(updated, scope)
+                or not self._matches_edit(updated, plan, "after")
+            ):
+                raise conflict()
+            return {"applied": True, "id": item_id}
+        if kind != "archive" or self._version(item) != plan["version"]:
+            raise conflict()
+        result = self.client.call("archive", {"item_ids": [item_id]})
+        # BrainBro 1.3.0 acknowledges archival with IDs because the scoped
+        # connection can no longer read archived items. Never treat an empty
+        # or unrelated receipt (or the older items response) as success.
+        if "archived" not in result:
+            raise reconciliation()
+        if result["archived"] != [item_id]:
+            raise invalid()
+        return {"applied": True, "id": item_id}
 
     def replay(self) -> bool:
         if not self.writable:
@@ -265,17 +375,25 @@ class MemoryStore:
             raise BrainBroError("Unknown memory target.")
         if explicit and not self.writable:
             raise BrainBroError("BrainBro is in recall-only mode.")
-        payload = {"action": action, "target": target, "text": text}
+        identity = fact_key(target, text)
+        payload = {
+            "protocol": 2,
+            "action": action,
+            "target": target,
+            "text": text,
+            "identity": identity,
+        }
         hide = None
         if action == "remove":
-            hide = fingerprint(memory_title(target, text))
+            hide = identity
         elif action == "replace":
             previous = checked_text(previous)
             payload["previous"] = previous
-            hide = fingerprint(memory_title(target, previous))
+            hide = fact_key(target, previous)
         if not self.writable and hide is None:
             return {"queued": False, "synced": False}
-        unhide = fingerprint(memory_title(target, text)) if action != "remove" else None
+        payload["hide"] = hide
+        unhide = identity if action != "remove" else None
         operation = self.outbox.enqueue(payload, hide=hide, unhide=unhide, remote=self.writable)
         if explicit:
             self.replay()

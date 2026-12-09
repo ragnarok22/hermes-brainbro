@@ -2,6 +2,14 @@
 
 ## Unreleased
 
+- Replace the experimental fork contract with the official BrainBro MCP API.
+- Verify collection reach, filter scored recall, map managed memories to UUIDs,
+  and preserve human edits with version-aware partial replacements.
+- Persist mutation intents, bound uncertain capture retries to the official key
+  lifetime and credential, and support explicit offline reconciliation.
+- Preserve legacy state without automatically replaying old protocol writes.
+- Test the official backend directly; count organized collection items in Desktop.
+
 - Persist a shared recall guard across failed mutations, with offline administrator recovery.
 - Require a new token when changing the configured endpoint.
 - Inspect pending operation metadata and optionally browse, open and count collection-scoped notes from Desktop.

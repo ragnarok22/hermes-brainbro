@@ -29,6 +29,8 @@ class ErrorCode(StrEnum):
     LOCAL_STATE_UNAVAILABLE = "local_state_unavailable"
     RECALL_BLOCKED = "recall_blocked"
     UNSUPPORTED_FEATURE = "unsupported_feature"
+    UNSCOPED_CREDENTIAL = "unscoped_credential"
+    RECONCILIATION_REQUIRED = "reconciliation_required"
 
 
 class BrainBroError(RuntimeError):
@@ -158,6 +160,18 @@ class BrainBroClient:
             except BrainBroError:
                 self._version = None
                 raise
+
+    def tools(self):
+        self.initialize()
+        result = self._rpc("tools/list", {})
+        tools = result.get("tools")
+        if not isinstance(tools, list) or result.get("nextCursor"):
+            raise BrainBroError("Unsupported MCP tool list.", code=ErrorCode.INVALID_RESPONSE)
+        if any(
+            not isinstance(tool, dict) or not isinstance(tool.get("name"), str) for tool in tools
+        ):
+            raise BrainBroError("Invalid MCP tool list.", code=ErrorCode.INVALID_RESPONSE)
+        return {tool["name"] for tool in tools}
 
     def call(self, name, arguments):
         self.initialize()

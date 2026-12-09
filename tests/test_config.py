@@ -35,3 +35,12 @@ class ConfigTests(unittest.TestCase):
         self.values["BRAINBRO_MODE"] = "write"
         with self.assertRaises(ValueError):
             Settings.from_reader(self.values.get)
+
+    def test_relevance_score(self):
+        self.assertEqual(Settings.from_reader(self.values.get).min_score, 0.5)
+        self.values["BRAINBRO_MIN_SCORE"] = "0.75"
+        self.assertEqual(Settings.from_reader(self.values.get).min_score, 0.75)
+        for value in ("-0.1", "1.1", "nan", "invalid"):
+            self.values["BRAINBRO_MIN_SCORE"] = value
+            with self.assertRaises(ValueError):
+                Settings.from_reader(self.values.get)

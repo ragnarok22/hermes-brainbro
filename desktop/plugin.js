@@ -159,8 +159,8 @@ function CollectionBrowser({
       } else if ("items" in result) {
         setPage(result);
         setOffset(Number(params.offset ?? 0));
-      } else if ("remote_organized_notes" in result) {
-        setCount(result.remote_organized_notes);
+      } else if ("remote_organized_items" in result) {
+        setCount(result.remote_organized_items);
       } else {
         setDetail(result);
       }
@@ -211,7 +211,7 @@ function CollectionBrowser({
       )
     ] }),
     count !== null ? /* @__PURE__ */ jsxs("p", { children: [
-      "Organized notes on server: ",
+      "Organized items on server: ",
       count,
       " (before local suppression)"
     ] }) : null,

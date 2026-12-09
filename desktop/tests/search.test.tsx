@@ -254,7 +254,7 @@ test('browses pages and opens a scoped full note only on explicit request', asyn
       truncated: false,
     })
     .mockResolvedValueOnce({ success: true, items: [], next_offset: null })
-    .mockResolvedValueOnce({ success: true, remote_organized_notes: 12 })
+    .mockResolvedValueOnce({ success: true, remote_organized_items: 12 })
   const openNote = vi.fn().mockResolvedValue(true)
   render(<App openNote={openNote} />)
   await choose('This device')
@@ -269,7 +269,7 @@ test('browses pages and opens a scoped full note only on explicit request', asyn
   fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
   await screen.findByText('No visible notes on this page.')
   fireEvent.click(screen.getByRole('button', { name: 'Load statistics' }))
-  await screen.findByText(/Organized notes on server: 12/)
+  await screen.findByText(/Organized items on server: 12/)
   expect(host.requestProfile.mock.calls.map((call) => call[1])).toEqual([
     'plugin.brainbro.desktop.list',
     'plugin.brainbro.desktop.detail',

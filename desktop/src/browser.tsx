@@ -13,7 +13,7 @@ type Page = { success: true; items: Note[]; next_offset: number | null }
 type Result =
   | Page
   | ({ success: true } & Detail)
-  | { success: true; remote_organized_notes: number }
+  | { success: true; remote_organized_items: number }
   | { success: false; code: string }
 
 export type OpenNote = (url: string) => Promise<boolean>
@@ -89,8 +89,8 @@ export function CollectionBrowser({
       } else if ('items' in result) {
         setPage(result)
         setOffset(Number(params.offset ?? 0))
-      } else if ('remote_organized_notes' in result) {
-        setCount(result.remote_organized_notes)
+      } else if ('remote_organized_items' in result) {
+        setCount(result.remote_organized_items)
       } else {
         setDetail(result)
       }
@@ -140,7 +140,7 @@ export function CollectionBrowser({
         </Button>
       </div>
       {count !== null ? (
-        <p>Organized notes on server: {count} (before local suppression)</p>
+        <p>Organized items on server: {count} (before local suppression)</p>
       ) : null}
       {pending ? <p role="status">Loading collection…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
