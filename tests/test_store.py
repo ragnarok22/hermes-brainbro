@@ -98,7 +98,7 @@ class FakeClient:
         elif name == "archive":
             for item_id in args["item_ids"]:
                 self.notes[item_id].update(status="archived", collections=[])
-            result = {"items": []}
+            result = {"items": [], "archived_ids": args["item_ids"]}
         else:
             raise AssertionError(name)
         if self.lose == name:
@@ -290,6 +290,25 @@ def test_archive_lost_reply_is_not_assumed_success(pair, tmp_path):
         item_id=item_id,
     )
     assert store.outbox.pending() == 0
+    assert store.search("uv") == []
+
+
+def test_empty_archive_response_is_not_an_acknowledgement(pair):
+    client, store = pair
+    item_id = save(store)
+    original = client.call
+
+    def ambiguous(name, args):
+        if name == "archive":
+            client.notes[item_id]["collections"] = []
+            return {"items": []}
+        return original(name, args)
+
+    client.call = ambiguous
+    assert store.forget("memory", "Uses uv", explicit=True)["queued"]
+    assert client.notes[item_id]["status"] == "organized"
+    assert store.outbox.pending() == 1
+    error_code(store, ErrorCode.RECONCILIATION_REQUIRED)
     assert store.search("uv") == []
 
 

@@ -87,8 +87,9 @@ def test_real_http_contract(live_server, user, tmp_path):
     archived_id = restored.outbox.mapped(fact_key("memory", "Temporary archive fixture"))
     restored.forget("memory", "Temporary archive fixture")
     assert all(item["id"] != archived_id for item in restored.search("archive fixture"))
-    assert restored.replay()
+    applied = restored.replay()
     assert Item.objects.get(pk=archived_id).status == Item.Status.ARCHIVED
+    assert applied
     assert Item.objects.filter(collections=collection).count() == 1
 
     _, reader = credential(user, collection, write=False)

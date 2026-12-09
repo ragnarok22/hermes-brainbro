@@ -322,11 +322,18 @@ class MemoryStore:
         if kind != "archive" or self._version(item) != plan["version"]:
             raise conflict()
         result = self.client.call("archive", {"item_ids": [item_id]})
-        # Archiving removes collection membership. A limited connection
-        # therefore receives an empty items list on success.
-        for archived in rows(result, "items", 1):
-            if uuid(archived.get("id")) != item_id or archived.get("status") != "archived":
+        # An empty scoped result does not prove archival: membership can
+        # disappear before the backend updates the status. Require a receipt
+        # or an explicit archived item, otherwise preserve the pending intent.
+        archived = rows(result, "items", 1)
+        for item in archived:
+            if uuid(item.get("id")) != item_id or item.get("status") != "archived":
                 raise invalid()
+        if "archived_ids" in result:
+            if result["archived_ids"] != [item_id]:
+                raise invalid()
+        elif not archived:
+            raise reconciliation()
         return {"applied": True, "id": item_id}
 
     def replay(self) -> bool:
