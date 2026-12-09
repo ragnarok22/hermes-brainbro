@@ -122,9 +122,10 @@ class Outbox:
                 "CREATE TABLE IF NOT EXISTS official_state "
                 "(id INTEGER PRIMARY KEY, needs_migration INTEGER NOT NULL)"
             )
-            legacy = db.execute(
-                "SELECT n FROM generation WHERE id=1"
-            ).fetchone()[0] or db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
+            legacy = (
+                db.execute("SELECT n FROM generation WHERE id=1").fetchone()[0]
+                or db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
+            )
             db.execute("INSERT OR IGNORE INTO official_state VALUES (1, ?)", (bool(legacy),))
             db.execute(
                 "UPDATE generation SET n=MAX(n, COALESCE((SELECT MAX(seq) FROM queue),0), "
@@ -310,9 +311,7 @@ class Outbox:
         if not notes:
             self.ensure_recall()
             return []
-        fingerprints = [
-            (fingerprint(note["title"]), item_key(note["id"])) for note in notes
-        ]
+        fingerprints = [(fingerprint(note["title"]), item_key(note["id"])) for note in notes]
         with self._guard() as descriptor, self.transaction() as db:
             self._require_clean(descriptor)
             self._require_mapped(db)

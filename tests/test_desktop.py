@@ -131,7 +131,9 @@ def test_desktop_reports_unavailable_queue(hermes, desktop_rpc, remote):
     remote.assert_not_called()
 
 
-def test_official_browsing_rpc_validates_scope_and_preserves_guard(desktop_rpc, remote, queued_store):
+def test_official_browsing_rpc_validates_scope_and_preserves_guard(
+    desktop_rpc, remote, queued_store
+):
     item = note(remote)
     note_id = item["id"]
 

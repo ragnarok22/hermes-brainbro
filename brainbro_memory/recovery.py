@@ -10,7 +10,9 @@ from .client import BrainBroError
 from .outbox import Outbox, fingerprint
 
 
-def recover(home, endpoint, collection, *, confirm_reconciled=False, acknowledge=None, item_id=None):
+def recover(
+    home, endpoint, collection, *, confirm_reconciled=False, acknowledge=None, item_id=None
+):
     # Do not create state when an administrator mistypes the profile or scope.
     home = Path(home).resolve(strict=True)
     collection = str(UUID(collection))

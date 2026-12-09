@@ -8,7 +8,7 @@ A standalone memory provider for [Hermes Agent](https://github.com/NousResearch/
 - In opt-in read-write mode, durably mirrors successful native Hermes memory additions, replacements and removals.
 - Exposes search and status tools. Remember and archive tools are shown only to
   primary agents in read-write mode.
-- Uses BrainBro's collection-scoped MCP HTTP contract, without a runtime Python dependency.
+- Uses the official BrainBro MCP API with collection-restricted credentials and no extra runtime Python dependency.
 - Binds credentials and collection to each Hermes profile; fails open on remote outages.
 - Adds a read-only memory search panel in Hermes Desktop.
 
@@ -44,7 +44,7 @@ discovery, the wheel also declares a Hermes memory-provider entry point.
 
 ## Set up a profile
 
-Requires the collection-scoped MCP contract v1 ([BrainBro backend PR #1](https://github.com/ragnarok22/brainbro/pull/1)). Create a disposable dedicated collection. A server administrator issues its credential with `python manage.py issue_memory_token USERNAME COLLECTION_UUID` (read-only by default; add `--write` only for explicitly authorized write tests). Normal personal tokens are unsupported. The provider uses POSIX file locking (Linux/macOS).
+Requires a BrainBro release containing the official collection restrictions, scored search and capture idempotency. CI uses [upstream develop](https://github.com/TheBrainBro/brainbro/tree/5cca74ce635c6e3e81f44e294f1727d019e0b433). Older releases and the experimental fork contract are not supported. Create a dedicated collection in BrainBro, then create a personal API token restricted to that collection in **Settings → Personal tokens** (do not select whole-account access). Personal tokens currently have all permissions within their server-side reach; this plugin defaults to local `recall-only` mode. Direct OAuth sign-in/refresh is not implemented by the memory provider yet. The provider uses POSIX file locking (Linux/macOS).
 
 In Hermes Desktop, open settings for the agent or profile you want to configure.
 Under **Memory**, select **BrainBro** as the provider and open **Full config…**.
@@ -63,6 +63,7 @@ BRAINBRO_MODE=recall-only
 BRAINBRO_COLLECTION_ID=00000000-0000-0000-0000-000000000000
 BRAINBRO_TIMEOUT=3
 BRAINBRO_RECALL_LIMIT=5
+BRAINBRO_MIN_SCORE=0.5
 ```
 
 If configuring by hand, select the provider in the same profile's `config.yaml`:
@@ -98,7 +99,11 @@ last sync error without contacting BrainBro. In read-write mode with a writable
 collection token, **Retry sync** asks for confirmation and attempts one existing
 queued operation. **Inspect pending operations** shows only action, target, sequence and error metadata. The note browser itself is read-only.
 
-**Browse collection**, **Read full note**, and **Load statistics** require the optional scoped browsing extension ([fork PR #2](https://github.com/ragnarok22/brainbro/pull/2)). Older servers retain search and diagnostics. Statistics count remote organized notes before local suppression; pages can contain fewer visible notes because of tombstones. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
+**Browse collection**, **Read full note**, and **Load statistics** use the official MCP tools. Search also includes reachable subcollections; browsing and the organized-item count refer to the selected collection directly. The count includes non-note items and is before local suppression; displayed pages include notes only and can contain fewer results. Update the Agent and Desktop halves together. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
+
+## Migrating from the experimental fork
+
+Prefer a new disposable collection and restricted token for the first official deployment. Back up the old profile state and remote notes before upgrading. Previous queue rows and tombstones are retained; used legacy state blocks automatic recall and replay until reconciled. The old generated titles cannot reliably identify notes after user edits. Do not delete SQLite to bypass this check. If keeping the same collection, manually reconcile old notes and any pending operations first; see the recovery procedure below. No automatic legacy note adoption or database migration on the BrainBro server is performed by this plugin.
 
 ## Updates
 
@@ -124,20 +129,19 @@ the Desktop half is installed separately.
 
 ## Behavior
 
-- `brainbro_search`: bounded collection-filtered search. Archived notes are excluded on the server.
+- `brainbro_search`: bounded collection-filtered search. Only organized notes with an adequate official relevance score are recalled; the minimum score defaults to 0.5 and can be adjusted.
 - `brainbro_status`: reports endpoint reachability, authentication when verified,
   the configured collection and its permissions, and the probe latency in
   milliseconds. It also shows the pending count and any saved error on the first
   queued operation. It does not expose credentials or note bodies.
-- `brainbro_remember`, `brainbro_forget`: primary-agent, read-write operations. An accepted local queue entry is not a successful remote write. Forget archives an exact generated fact; it does not delete history.
+- `brainbro_remember`, `brainbro_forget`: primary-agent, read-write operations. An accepted local queue entry is not a successful remote write. Forget archives only a UUID managed by this profile, and only if the note still contains exactly the original fact and is not shared outside the scope or public. It does not delete history. Unmapped facts do not trigger an archive of someone else's note.
 - Native add/replace/remove operations are queued. After a completed primary turn
   in `read-write` mode the provider replays up to five pending mutations in order,
   stopping on the first failure. The queue and the error on its first pending
   operation survive a restart.
-  Each retry uses the same operation ID and removes the entry only after BrainBro
-  acknowledges it. The queue lives in `brainbro-memory/` under the profile home,
+  Capture retries reuse the operation UUID as the official idempotency key. An uncertain capture stops automatically if 23 hours have elapsed, the clock moves backward, or the credential changes. Edits use the returned note version and a partial replacement; a retry may acknowledge an exact previously committed body, otherwise conflicts need manual reconciliation. Archive is verified by a successful official response; a lost archive response with an inaccessible note is ambiguous. The queue lives in `brainbro-memory/` under the profile home,
   separated by endpoint and collection. In `recall-only`, native remove/replace
-  still suppress old exact generated notes locally.
+  still suppress mapped note UUIDs locally, including renamed notes.
 - If a permanent conflict stalls the FIFO, inspect the server and pending count; do not delete the state database to clear an error. It contains pending text and tombstones. A user may explicitly re-add a fact in read-write mode; the tombstone clears only after acknowledged remote mutation, never before a later queued remove.
 - Each profile must explicitly own its URL, collection and token. Shared, interpolated or ambient credentials are refused. Use distinct collections for agents with different data access. No automatic publication or full transcript upload.
 
@@ -153,7 +157,7 @@ python -m brainbro_memory.recovery --home PROFILE_HOME --endpoint MCP_URL --coll
 python -m brainbro_memory.recovery --home PROFILE_HOME --endpoint MCP_URL --collection COLLECTION_UUID --confirm-reconciled
 ```
 
-No token is needed. A nonempty queue prevents clearing; the utility does not remove tombstones or discard pending operations. Back up the private SQLite, lock and guard files together. If the entire filesystem was unwritable, a crash occurred before Hermes called the hook, or the state was lost/restored, keep recall disabled until manual reconciliation; no local marker can prove those cases safe.
+No token is needed. A nonempty queue prevents clearing. After manually verifying the remote outcome of the current FIFO head, an administrator may explicitly acknowledge it with `--confirm-reconciled --acknowledge-operation OPERATION_UUID --item-id REMOTE_ITEM_UUID` (the item ID is required for add/replace; include it for remove if known). This records the verified mapping or suppression and advances only that head; it never sends a remote request. Use a separate `--confirm-reconciled` after the entire queue and legacy notes are reconciled. The utility never discards pending operations automatically. Back up the private SQLite, lock and guard files together. If the entire filesystem was unwritable, a crash occurred before Hermes called the hook, or the state was lost/restored, keep recall disabled until manual reconciliation; no local marker can prove those cases safe.
 
 Before rollback, disable the external provider and retain the private state and backup. Revoking the scoped token prevents further remote use. Do not delete an outbox containing unacknowledged operations.
 
@@ -175,7 +179,7 @@ To apply formatting locally, run `uv run ruff format .`.
 CI verifies Python 3.11–3.14 and audits locked dependencies. On Hermes Agent
 0.23.6 and 1.0.0, it exercises the Git installers, memory loading, native settings,
 Desktop RPC and the update feed using disposable profiles and a simulated
-BrainBro endpoint. CI also exercises the companion BrainBro backend and PostgreSQL
+BrainBro endpoint. CI also exercises the pinned official BrainBro backend and PostgreSQL
 through loopback HTTP.
 
 Desktop development requires Node.js 24.15+:

@@ -60,7 +60,7 @@ class FakeClient:
         if name == "list_collections":
             return {"collections": self.collections}
         if name == "search_items":
-            return {"items": list(self.notes.values())[:args["limit"]]}
+            return {"items": list(self.notes.values())[: args["limit"]]}
         if name == "get_items":
             return {
                 "items": [dict(self.notes[i]) for i in args["ids"] if i in self.notes],
@@ -73,13 +73,14 @@ class FakeClient:
             return dict(item)
         if name == "list_collection_items":
             visible = [
-                item for item in self.notes.values()
+                item
+                for item in self.notes.values()
                 if item["status"] == "organized" and {"id": COLLECTION} in item["collections"]
             ]
             start = args["offset"]
             return {
                 "collection": {"id": COLLECTION},
-                "items": visible[start:start + args["limit"]],
+                "items": visible[start : start + args["limit"]],
                 "total": len(visible),
             }
         if name == "capture":
@@ -193,8 +194,12 @@ def test_ambiguous_capture_needs_reconciliation(pair, tmp_path, change):
     with pytest.raises(BrainBroError):
         recover(tmp_path, client.settings.url, COLLECTION, acknowledge=operation)
     recover(
-        tmp_path, client.settings.url, COLLECTION, confirm_reconciled=True,
-        acknowledge=operation, item_id=next(iter(client.notes)),
+        tmp_path,
+        client.settings.url,
+        COLLECTION,
+        confirm_reconciled=True,
+        acknowledge=operation,
+        item_id=next(iter(client.notes)),
     )
     assert restored.outbox.pending() == 0
 
@@ -276,8 +281,14 @@ def test_archive_lost_reply_is_not_assumed_success(pair, tmp_path):
     operation = store.queue_page(offset=0, limit=1)["items"][0]["operation_id"]
     with pytest.raises(BrainBroError):
         recover(tmp_path, client.settings.url, COLLECTION, confirm_reconciled=True)
-    recover(tmp_path, client.settings.url, COLLECTION, confirm_reconciled=True,
-            acknowledge=operation, item_id=item_id)
+    recover(
+        tmp_path,
+        client.settings.url,
+        COLLECTION,
+        confirm_reconciled=True,
+        acknowledge=operation,
+        item_id=item_id,
+    )
     assert store.outbox.pending() == 0
     assert store.search("uv") == []
 
@@ -395,8 +406,14 @@ def test_legacy_queue_preserved_not_replayed(pair, tmp_path):
         migrated.search("legacy")
     assert migrated.queue_page(offset=0, limit=1)["items"][0]["operation_id"] == operation
     remote_id = client.note("Legacy fact")["id"]
-    recover(home, client.settings.url, COLLECTION, confirm_reconciled=True,
-            acknowledge=operation, item_id=remote_id)
+    recover(
+        home,
+        client.settings.url,
+        COLLECTION,
+        confirm_reconciled=True,
+        acknowledge=operation,
+        item_id=remote_id,
+    )
     assert recover(home, client.settings.url, COLLECTION, confirm_reconciled=True)["pending"] == 0
     assert migrated.outbox.mapped(fact_key("memory", "Legacy fact")) == remote_id
 

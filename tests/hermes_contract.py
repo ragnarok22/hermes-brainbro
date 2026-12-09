@@ -80,8 +80,11 @@ def fake_brainbro():
                 result = {"protocolVersion": "2025-11-25"}
             elif method == "tools/list":
                 names = {
-                    "search_items", "get_item", "get_items",
-                    "list_collections", "list_collection_items",
+                    "search_items",
+                    "get_item",
+                    "get_items",
+                    "list_collections",
+                    "list_collection_items",
                 }
                 if profile in writable:
                     names.update(("capture", "edit_note", "archive"))

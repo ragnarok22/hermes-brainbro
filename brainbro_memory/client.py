@@ -167,7 +167,9 @@ class BrainBroClient:
         tools = result.get("tools")
         if not isinstance(tools, list) or result.get("nextCursor"):
             raise BrainBroError("Unsupported MCP tool list.", code=ErrorCode.INVALID_RESPONSE)
-        if any(not isinstance(tool, dict) or not isinstance(tool.get("name"), str) for tool in tools):
+        if any(
+            not isinstance(tool, dict) or not isinstance(tool.get("name"), str) for tool in tools
+        ):
             raise BrainBroError("Invalid MCP tool list.", code=ErrorCode.INVALID_RESPONSE)
         return {tool["name"] for tool in tools}
 

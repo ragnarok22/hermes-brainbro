@@ -139,7 +139,7 @@ class MemoryStore:
                 raise invalid()
             if score >= self.settings.min_score and self.api.visible_note(item, scope):
                 candidates.append(uuid(item["id"]))
-        ids = list(dict.fromkeys(candidates))[:self.settings.limit]
+        ids = list(dict.fromkeys(candidates))[: self.settings.limit]
         notes = []
         if ids:
             response = self.client.call("get_items", {"ids": ids})
@@ -150,10 +150,7 @@ class MemoryStore:
                     raise invalid()
                 found[item_id] = item
             missing = response.get("missing")
-            if (
-                not isinstance(missing, list)
-                or set(map(uuid, missing)) != set(ids) - found.keys()
-            ):
+            if not isinstance(missing, list) or set(map(uuid, missing)) != set(ids) - found.keys():
                 raise invalid()
             for item_id in ids:
                 item = found.get(item_id)
@@ -185,9 +182,7 @@ class MemoryStore:
         scope, _ = self.api.verify()
         items, total = self.api.page(offset, limit)
         notes = [
-            self._note(item, "excerpt")
-            for item in items
-            if self.api.visible_note(item, scope)
+            self._note(item, "excerpt") for item in items if self.api.visible_note(item, scope)
         ]
         next_offset = offset + limit if offset + limit < total else None
         return {"items": self.outbox.filter_visible(notes), "next_offset": next_offset}
@@ -354,7 +349,13 @@ class MemoryStore:
         if explicit and not self.writable:
             raise BrainBroError("BrainBro is in recall-only mode.")
         identity = fact_key(target, text)
-        payload = {"protocol": 2, "action": action, "target": target, "text": text, "identity": identity}
+        payload = {
+            "protocol": 2,
+            "action": action,
+            "target": target,
+            "text": text,
+            "identity": identity,
+        }
         hide = None
         if action == "remove":
             hide = identity
