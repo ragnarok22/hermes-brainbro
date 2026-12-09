@@ -137,8 +137,8 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: TheBrainBro/brainbro
-          # Official BrainBro develop snapshot; update only after contract review.
-          ref: 5cca74ce635c6e3e81f44e294f1727d019e0b433
+          # BrainBro v1.3.0 release commit; update only after contract review.
+          ref: 599d3d03b97799c5a0d6b6b02ba6c6ce97dc9564
           path: brainbro-upstream
           persist-credentials: false
       - uses: actions/setup-python@6d4fd22b20465ccc0f7354476588e8df7c9ca0e0 # v7.1.0

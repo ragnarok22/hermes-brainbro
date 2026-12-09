@@ -322,18 +322,13 @@ class MemoryStore:
         if kind != "archive" or self._version(item) != plan["version"]:
             raise conflict()
         result = self.client.call("archive", {"item_ids": [item_id]})
-        # An empty scoped result does not prove archival: membership can
-        # disappear before the backend updates the status. Require a receipt
-        # or an explicit archived item, otherwise preserve the pending intent.
-        archived = rows(result, "items", 1)
-        for item in archived:
-            if uuid(item.get("id")) != item_id or item.get("status") != "archived":
-                raise invalid()
-        if "archived_ids" in result:
-            if result["archived_ids"] != [item_id]:
-                raise invalid()
-        elif not archived:
+        # BrainBro 1.3.0 acknowledges archival with IDs because the scoped
+        # connection can no longer read archived items. Never treat an empty
+        # or unrelated receipt (or the older items response) as success.
+        if "archived" not in result:
             raise reconciliation()
+        if result["archived"] != [item_id]:
+            raise invalid()
         return {"applied": True, "id": item_id}
 
     def replay(self) -> bool:

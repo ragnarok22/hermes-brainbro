@@ -98,7 +98,7 @@ class FakeClient:
         elif name == "archive":
             for item_id in args["item_ids"]:
                 self.notes[item_id].update(status="archived", collections=[])
-            result = {"items": [], "archived_ids": args["item_ids"]}
+            result = {"archived": args["item_ids"]}
         else:
             raise AssertionError(name)
         if self.lose == name:
@@ -310,6 +310,25 @@ def test_empty_archive_response_is_not_an_acknowledgement(pair):
     assert store.outbox.pending() == 1
     error_code(store, ErrorCode.RECONCILIATION_REQUIRED)
     assert store.search("uv") == []
+
+
+@pytest.mark.parametrize("receipt", [[], ["other"], ["duplicate", "duplicate"], None, True])
+def test_archive_requires_exact_receipt(pair, receipt):
+    client, store = pair
+    item_id = save(store)
+    original = client.call
+
+    def bad_receipt(name, args):
+        if name == "archive":
+            return {"archived": receipt}
+        return original(name, args)
+
+    client.call = bad_receipt
+    assert store.forget("memory", "Uses uv", explicit=True)["queued"]
+    assert store.outbox.pending() == 1
+    error_code(store, ErrorCode.INVALID_RESPONSE)
+    assert store.search("uv") == []
+    assert client.notes[item_id]["status"] == "organized"
 
 
 def test_archive_preserves_human_additions(pair):
