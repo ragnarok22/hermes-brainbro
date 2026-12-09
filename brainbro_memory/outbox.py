@@ -281,6 +281,8 @@ class Outbox:
     def enqueue(self, payload, *, hide=None, unhide=None, remote=True):
         operation = str(uuid4())
         with self._protect_mutation(hide), self.transaction() as db:
+            if db.execute("SELECT needs_migration FROM official_state").fetchone()[0]:
+                raise reconciliation()
             db.execute("UPDATE generation SET n=n+1 WHERE id=1")
             generation = db.execute("SELECT n FROM generation WHERE id=1").fetchone()[0]
             if hide:

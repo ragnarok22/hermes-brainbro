@@ -6,6 +6,7 @@ import pytest
 
 from brainbro_memory import register
 from brainbro_memory.client import BrainBroClient, BrainBroError, ErrorCode
+from brainbro_memory.official import READ, WRITE
 from brainbro_memory.store import MemoryStore
 
 
@@ -22,15 +23,27 @@ def desktop_rpc(hermes):
 
 @pytest.fixture
 def remote(hermes, monkeypatch):
-    remote = Mock(
-        return_value={
-            "contract": 1,
-            "collection_id": hermes.env["BRAINBRO_COLLECTION_ID"],
-            "writable": True,
-        }
-    )
+    root = hermes.env["BRAINBRO_COLLECTION_ID"]
+    remote = Mock(return_value={"collections": [{"id": root, "parent": None}]})
+    remote.tools = Mock(return_value=READ | WRITE)
+    remote.root = root
     monkeypatch.setattr(BrainBroClient, "call", remote)
+    monkeypatch.setattr(BrainBroClient, "tools", remote.tools)
     return remote
+
+
+def note(remote, **fields):
+    return {
+        "id": str(uuid4()),
+        "kind": "note",
+        "status": "organized",
+        "collections": [{"id": remote.root}],
+        "title": "A note",
+        "excerpt": "Excerpt",
+        "body": "Full content",
+        "published_at": None,
+        **fields,
+    }
 
 
 @pytest.fixture
@@ -50,32 +63,29 @@ def test_status_and_empty_queue(desktop_rpc, remote):
         "sync": sync,
     }
     remote.assert_not_called()
-
+    remote.tools.assert_not_called()
     status = desktop_rpc("status")["status"]
     assert status["connected"] and status["server_writable"]
     assert "collection_id" not in status
-    remote.assert_called_once_with(
-        "memory_status", {"collection_id": remote.return_value["collection_id"]}
-    )
+    remote.assert_called_once_with("list_collections", {})
 
 
 def test_retry_applies_only_the_head_of_the_queue(desktop_rpc, remote, queued_store):
     queued_store.remember("memory", "Second queued note")
-    remote.side_effect = [remote.return_value, {"applied": True, "id": str(uuid4())}]
-
+    remote.side_effect = [remote.return_value, remote.return_value, note(remote)]
     result = desktop_rpc("retry_sync", confirm=True)
     assert result["success"] and result["applied"]
     assert result["sync"]["pending"] == 1
-    collection = {"collection_id": queued_store.settings.collection_id}
     assert remote.call_args_list == [
-        call("memory_status", collection),
+        call("list_collections", {}),
+        call("list_collections", {}),
         call(
-            "memory_apply",
+            "capture",
             {
-                **collection,
-                "operation_id": ANY,
-                "action": "add",
-                "target": "memory",
+                "collection_id": remote.root,
+                "idempotency_key": ANY,
+                "kind": "note",
+                "title": "First queued note",
                 "text": "First queued note",
             },
         ),
@@ -95,12 +105,10 @@ def test_retry_checks_confirmation_profile_and_mode(hermes, desktop_rpc, remote,
 def test_retry_preserves_queue_without_verified_write_access(desktop_rpc, remote, queued_store):
     remote.side_effect = BrainBroError("offline", code=ErrorCode.CONNECTION_FAILED)
     assert desktop_rpc("retry_sync", confirm=True)["code"] == "connection_unverified"
-
     remote.side_effect = None
-    remote.return_value["writable"] = False
+    remote.tools.return_value = READ
     assert desktop_rpc("retry_sync", confirm=True)["code"] == "read_only_token"
-    status_request = call("memory_status", {"collection_id": queued_store.settings.collection_id})
-    assert remote.call_args_list == [status_request, status_request]
+    assert remote.call_args_list == [call("list_collections", {}), call("list_collections", {})]
     assert queued_store.sync_status()["pending"] == 1
 
 
@@ -111,9 +119,7 @@ def test_retry_stops_if_profile_settings_change(hermes, desktop_rpc, remote, que
 
     remote.side_effect = rotate_token
     assert desktop_rpc("retry_sync", confirm=True)["code"] == "configuration_changed"
-    remote.assert_called_once_with(
-        "memory_status", {"collection_id": queued_store.settings.collection_id}
-    )
+    remote.assert_called_once_with("list_collections", {})
     assert queued_store.sync_status()["pending"] == 1
 
 
@@ -125,24 +131,19 @@ def test_desktop_reports_unavailable_queue(hermes, desktop_rpc, remote):
     remote.assert_not_called()
 
 
-def test_optional_browsing_rpc_validates_scope_and_preserves_tombstones(
-    hermes, desktop_rpc, remote, queued_store
-):
-    note_id = str(uuid4())
-    remote.return_value["features"] = ["browse", "detail", "stats"]
-    note = {"id": note_id, "title": "A note", "body": "Full content"}
-    original = remote.return_value
+def test_official_browsing_rpc_validates_scope_and_preserves_guard(desktop_rpc, remote, queued_store):
+    item = note(remote)
+    note_id = item["id"]
 
     def respond(name, args):
-        assert args["collection_id"] == queued_store.settings.collection_id
-        if name == "memory_status":
-            return original
-        if name == "memory_list":
-            return {"items": [note], "next_offset": None}
-        if name == "memory_detail":
-            return {**note, "truncated": False}
-        if name == "memory_stats":
-            return {"organized_notes": 1}
+        if name == "list_collections":
+            return remote.return_value
+        if name == "list_collection_items":
+            assert args["collection_id"] == remote.root
+            return {"collection": {"id": remote.root}, "items": [item], "total": 1}
+        if name == "get_item":
+            assert args["id"] == note_id
+            return item
         raise AssertionError(name)
 
     remote.side_effect = respond
@@ -156,8 +157,8 @@ def test_optional_browsing_rpc_validates_scope_and_preserves_tombstones(
     detail = desktop_rpc("detail", id=note_id)
     assert detail["body"] == "Full content" and not detail["truncated"]
     assert detail["url"] == f"https://alpha.example.invalid/notes/{note_id}"
-    assert desktop_rpc("stats")["remote_organized_notes"] == 1
-    original["features"] = []
+    assert desktop_rpc("stats")["remote_organized_items"] == 1
+    remote.tools.return_value = {"search_items"}
     assert desktop_rpc("list")["code"] == "unsupported_feature"
 
     queued_store.block_recall()
@@ -176,13 +177,17 @@ def test_optional_browsing_rpc_validates_scope_and_preserves_tombstones(
 
 
 def test_browsing_discards_changed_config(hermes, desktop_rpc, remote):
-    status = {**remote.return_value, "features": ["browse"]}
-
     def rotate(name, args):
-        if name == "memory_status":
-            return status
+        if name == "list_collections":
+            return remote.return_value
         hermes.env["BRAINBRO_API_TOKEN"] = "changed"
-        return {"items": [], "next_offset": None}
+        return {"collection": {"id": remote.root}, "items": [], "total": 0}
 
     remote.side_effect = rotate
     assert desktop_rpc("list")["code"] == "configuration_changed"
+
+
+def test_search_rejects_unscoped_token(desktop_rpc, remote):
+    remote.tools.return_value = READ | WRITE | {"list_inbox"}
+    assert desktop_rpc("search", query="secret")["code"] == "unscoped_credential"
+    remote.assert_not_called()

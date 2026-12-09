@@ -67,44 +67,52 @@ def fake_brainbro():
                 self.send_response(202)
                 self.end_headers()
                 return
+            note = {
+                "id": "00000000-0000-0000-0000-000000000003",
+                "kind": "note",
+                "status": "organized",
+                "collections": [{"id": COLLECTIONS[profile]}],
+                "title": f"{profile} note",
+                "body": f"{profile} excerpt",
+                "score": 1.0,
+            }
             if method == "initialize":
                 result = {"protocolVersion": "2025-11-25"}
+            elif method == "tools/list":
+                names = {
+                    "search_items", "get_item", "get_items",
+                    "list_collections", "list_collection_items",
+                }
+                if profile in writable:
+                    names.update(("capture", "edit_note", "archive"))
+                result = {"tools": [{"name": name} for name in names]}
             else:
                 assert method == "tools/call"
                 tool = request["params"]["name"]
                 arguments = request["params"]["arguments"]
-                assert arguments["collection_id"] == COLLECTIONS[profile]
                 match tool:
-                    case "memory_status":
+                    case "list_collections":
+                        assert arguments == {}
                         result = {
                             "structuredContent": {
-                                "contract": 1,
-                                "collection_id": COLLECTIONS[profile],
-                                "writable": profile in writable,
+                                "collections": [{"id": COLLECTIONS[profile], "parent": None}]
                             }
                         }
-                    case "memory_apply":
+                    case "capture":
+                        assert arguments["collection_id"] == COLLECTIONS[profile]
                         assert profile in writable and arguments["text"] == "Queued fixture"
-                        attempts.append(arguments["operation_id"])
+                        attempts.append(arguments["idempotency_key"])
                         result = (
                             {"isError": True, "content": [{"text": "private server error"}]}
                             if len(attempts) == 1
-                            else {
-                                "structuredContent": {
-                                    "applied": True,
-                                    "id": "00000000-0000-0000-0000-000000000003",
-                                }
-                            }
+                            else {"structuredContent": {**note, "body": arguments["text"]}}
                         )
-                    case "memory_search":
-                        note = {
-                            "id": "00000000-0000-0000-0000-000000000003",
-                            "kind": "note",
-                            "collections": [{"id": COLLECTIONS[profile]}],
-                            "title": f"{profile} note",
-                            "body": f"{profile} excerpt",
-                        }
+                    case "search_items":
+                        assert arguments["collection_id"] == COLLECTIONS[profile]
                         result = {"structuredContent": {"items": [note]}}
+                    case "get_items":
+                        assert arguments["ids"] == [note["id"]]
+                        result = {"structuredContent": {"items": [note], "missing": []}}
                     case _:
                         raise AssertionError(f"Unexpected MCP tool: {tool}")
             self.send_response(200)

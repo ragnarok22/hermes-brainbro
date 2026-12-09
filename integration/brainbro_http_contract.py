@@ -1,38 +1,39 @@
-"""Copied into BrainBro's Django test tree by CI; exercises real loopback HTTP."""
+"""Run with the official BrainBro backend and real loopback HTTP."""
 
 from dataclasses import replace
-from io import StringIO
 
 import pytest
-from apps.accounts.models import ApiToken
-from apps.items.models import Collection, Item, MemoryOperation
-from django.core.management import call_command
+from apps.accounts.models import ApiToken, OAuthClient, Permission
+from apps.items.models import Collection, Item
+from apps.mcp.models import CaptureKey
 
 from brainbro_memory.client import BrainBroClient, BrainBroError
 from brainbro_memory.config import Settings
+from brainbro_memory.outbox import fact_key
 from brainbro_memory.store import MemoryStore
 
 
-def credential(user, collection, *, write=False):
-    output = StringIO()
-    call_command(
-        "issue_memory_token",
-        user.username,
-        str(collection.id),
-        write=write,
-        stdout=output,
+def credential(user, collection, *, write=True):
+    # Match the scopes created by the upstream settings UI and OAuth consent.
+    client = OAuthClient.objects.create(name="Hermes contract")
+    token, key = ApiToken.issue(
+        user, "Hermes contract", client=client, collection_ids=[str(collection.id)]
     )
-    return output.getvalue().strip()
+    token.permissions = [Permission.READ]
+    if write:
+        token.permissions += [Permission.CAPTURE, Permission.EDIT]
+    token.save(update_fields=["permissions"])
+    return token, key
 
 
 @pytest.mark.django_db(transaction=True)
 def test_real_http_contract(live_server, user, tmp_path):
     collection = Collection.objects.create(owner=user, name="Hermes integration")
     other = Collection.objects.create(owner=user, name="Unrelated")
-    token = credential(user, collection, write=True)
+    token, key = ApiToken.issue(user, "Hermes test", collection_ids=[str(collection.id)])
     settings = Settings(
         url=live_server.url + "/api/mcp",
-        token=token,
+        token=key,
         collection_id=str(collection.id),
         mode="read-write",
         timeout=5,
@@ -47,69 +48,68 @@ def test_real_http_contract(live_server, user, tmp_path):
 
     def lost_response(name, arguments):
         result = original(name, arguments)
-        if name == "memory_apply":
+        if name == "capture":
             raise BrainBroError("synthetic lost acknowledgement")
         return result
 
     client.call = lost_response
     assert store.remember("memory", "Synthetic distinctive fact", explicit=True)["queued"]
-    assert MemoryOperation.objects.filter(collection=collection).count() == 1
+    assert CaptureKey.objects.filter(token=token).count() == 1
     assert Item.objects.filter(collections=collection).count() == 1
 
     restored = MemoryStore(BrainBroClient(settings), tmp_path, primary=True)
     assert restored.status()["last_sync_error"] == "request_failed"
-    restored.replay()
-    status = restored.status()
-    assert status["pending"] == 0 and status["last_sync_error"] is None
-    assert MemoryOperation.objects.filter(collection=collection).count() == 1
+    assert restored.replay()
+    assert restored.status()["pending"] == 0
+    assert CaptureKey.objects.filter(token=token).count() == 1
     assert Item.objects.filter(collections=collection).count() == 1
-    assert restored.search("distinctive")[0]["body"].startswith("Synthetic distinctive fact")
-
+    item_id = restored.outbox.mapped(fact_key("memory", "Synthetic distinctive fact"))
+    assert restored.search("distinctive")[0]["id"] == item_id
     assert restored.remember("memory", "Synthetic distinctive fact", explicit=True)["synced"]
-    assert MemoryOperation.objects.filter(collection=collection).count() == 2
+    assert CaptureKey.objects.filter(token=token).count() == 1
+
+    # A user may rename a note and add their own text. Replace only our fact.
+    Item.objects.filter(pk=item_id).update(
+        title="User title", body="Synthetic distinctive fact\nUser addition"
+    )
+    restored.replace("memory", "Synthetic distinctive fact", "Synthetic replacement fact")
+    assert restored.search("distinctive") == []
+    assert restored.replay()
+    item = Item.objects.get(pk=item_id)
+    assert item.title == "User title"
+    assert item.body == "Synthetic replacement fact\nUser addition"
+    assert restored.detail(item_id)["body"] == item.body
+    assert restored.browse(offset=0, limit=1)["items"][0]["id"] == item_id
+    assert restored.stats()["remote_organized_items"] == 1
+
+    # A separate unmodified fact can be archived. The user's additions stay intact.
+    assert restored.remember("memory", "Temporary archive fixture", explicit=True)["synced"]
+    archived_id = restored.outbox.mapped(fact_key("memory", "Temporary archive fixture"))
+    restored.forget("memory", "Temporary archive fixture")
+    assert all(item["id"] != archived_id for item in restored.search("archive fixture"))
+    assert restored.replay()
+    assert Item.objects.get(pk=archived_id).status == Item.Status.ARCHIVED
     assert Item.objects.filter(collections=collection).count() == 1
 
-    restored.replace("memory", "Synthetic distinctive fact", "Synthetic replacement fact")
-    assert all("distinctive" not in item["body"] for item in restored.search("distinctive"))
-    restored.replay()
-    replacement = restored.search("replacement")[0]
-    assert replacement["body"].startswith("Synthetic replacement fact")
-    page = restored.browse(offset=0, limit=1)
-    assert page["items"][0]["id"] == replacement["id"]
-    assert restored.detail(replacement["id"])["body"].startswith("Synthetic replacement fact")
-    assert restored.stats()["remote_organized_notes"] == 1
-    restored.forget("memory", "Synthetic replacement fact")
-    assert restored.search("replacement") == []
-    assert restored.browse(offset=0, limit=10)["items"] == []
-    with pytest.raises(BrainBroError):
-        restored.detail(replacement["id"])
-    restored.replay()
-    assert Item.objects.get(pk=replacement["id"]).status == Item.Status.ARCHIVED
-    assert not Item.objects.filter(collections=collection).exists()
-
-    reader = credential(user, collection)
-    read_settings = Settings(
-        url=settings.url,
-        token=reader,
-        collection_id=str(collection.id),
-        timeout=5,
-    )
+    _, reader = credential(user, collection, write=False)
     reader_home = tmp_path / "reader"
     reader_home.mkdir()
-    read_only = MemoryStore(BrainBroClient(read_settings), reader_home, primary=True)
+    read_only = MemoryStore(
+        BrainBroClient(replace(settings, token=reader, mode="recall-only")),
+        reader_home,
+        primary=True,
+    )
     assert read_only.status()["server_writable"] is False
     with pytest.raises(BrainBroError):
         read_only.remember("memory", "Synthetic read-only write", explicit=True)
-    wrong = BrainBroClient(
-        Settings(url=settings.url, token=reader, collection_id=str(other.id), timeout=5)
-    )
+    assert read_only.search("replacement")[0]["id"] == item_id
+    wrong = BrainBroClient(replace(settings, token=reader, collection_id=str(other.id)))
     status = MemoryStore(wrong, tmp_path, primary=True).status()
     assert status["reachable"] and status["authenticated"]
-    assert status["collection_id"] == str(other.id)
     assert not status["collection_verified"] and not status["ready"]
-    assert status["error_code"] == "tool_refused"
+    assert status["error_code"] == "collection_mismatch"
     with pytest.raises(BrainBroError):
-        wrong.call("memory_search", {"collection_id": str(other.id), "query": "test"})
+        wrong.call("search_items", {"collection_id": str(other.id), "query": "test"})
 
     invalid = BrainBroClient(replace(settings, token="unrecognized-token"))
     status = MemoryStore(invalid, tmp_path, primary=True).status()
@@ -117,8 +117,10 @@ def test_real_http_contract(live_server, user, tmp_path):
     assert not status["collection_verified"]
     assert status["error_code"] == "authentication_rejected" and status["http_status"] == 401
 
-    _, personal = ApiToken.issue(user, "Personal test token")
+    _, personal = ApiToken.issue(user, "Unrestricted personal token")
+    unscoped = MemoryStore(
+        BrainBroClient(replace(settings, token=personal)), tmp_path, primary=True
+    )
+    assert unscoped.status()["error_code"] == "unscoped_credential"
     with pytest.raises(BrainBroError):
-        BrainBroClient(
-            Settings(url=settings.url, token=personal, collection_id=str(collection.id))
-        ).call("memory_status", {"collection_id": str(collection.id)})
+        unscoped.search("replacement")
