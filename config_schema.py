@@ -33,7 +33,7 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             key="api_token",
             label="API token",
             kind=KIND_SECRET,
-            description="Use a collection-scoped MCP token. Leave blank to keep the current token.",
+            description="Create a personal token limited to this collection. Leave blank to keep it.",
             group="Connection",
             # The provider writes the token in the same .env update as the other fields.
         ),
@@ -55,6 +55,14 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             kind=KIND_NUMBER,
             default="3",
             description="Seconds per request (0.25–15).",
+            group="Behavior",
+        ),
+        ProviderField(
+            key="min_score",
+            label="Minimum relevance",
+            kind=KIND_NUMBER,
+            default="0.5",
+            description="Minimum search relevance score (0–1).",
             group="Behavior",
         ),
         ProviderField(

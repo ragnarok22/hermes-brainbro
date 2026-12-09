@@ -6,15 +6,31 @@ import json
 import os
 import sqlite3
 import stat
+import time
 from contextlib import contextmanager
 from pathlib import Path
-from uuid import uuid4
+from uuid import UUID, uuid4
 
 from .client import BrainBroError, ErrorCode
 
 
 def fingerprint(title):
     return hashlib.sha256(title.encode("utf-8")).hexdigest()
+
+
+def fact_key(target, text):
+    return fingerprint("fact\n" + target + "\n" + text.strip())
+
+
+def item_key(item_id):
+    return fingerprint("item\n" + item_id)
+
+
+def reconciliation():
+    return BrainBroError(
+        "Memory operation requires administrator reconciliation.",
+        code=ErrorCode.RECONCILIATION_REQUIRED,
+    )
 
 
 def open_private(path, *, create=True, exclusive=False):
@@ -93,6 +109,23 @@ class Outbox:
             if not db.execute("SELECT 1 FROM guard_initialized WHERE id=1").fetchone():
                 self._initialize_guard(directory)
                 db.execute("INSERT INTO guard_initialized VALUES (1)")
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS managed "
+                "(identity TEXT PRIMARY KEY, item_id TEXT NOT NULL UNIQUE)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS attempt "
+                "(operation TEXT PRIMARY KEY, credential TEXT NOT NULL, "
+                "started REAL NOT NULL, plan TEXT NOT NULL)"
+            )
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS official_state "
+                "(id INTEGER PRIMARY KEY, needs_migration INTEGER NOT NULL)"
+            )
+            legacy = db.execute(
+                "SELECT n FROM generation WHERE id=1"
+            ).fetchone()[0] or db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
+            db.execute("INSERT OR IGNORE INTO official_state VALUES (1, ?)", (bool(legacy),))
 
     def _initialize_guard(self, directory):
         # Create a fixed-size, private marker before any local mutation. Keeping
@@ -149,8 +182,9 @@ class Outbox:
             )
 
     def ensure_recall(self):
-        with self._guard() as descriptor:
+        with self._guard() as descriptor, self.transaction() as db:
             self._require_clean(descriptor)
+            self._require_mapped(db)
 
     def recall_blocked(self):
         try:
@@ -182,6 +216,7 @@ class Outbox:
         with self._guard(exclusive=True) as descriptor, self.transaction() as db:
             if db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]:
                 raise BrainBroError("Reconcile all pending operations before clearing recall.")
+            db.execute("UPDATE official_state SET needs_migration=0 WHERE id=1")
             self._set_guard(descriptor, b"0")
 
     @contextmanager
@@ -203,17 +238,53 @@ class Outbox:
                 "BrainBro local state unavailable.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
             ) from None
 
+    @staticmethod
+    def _hide(db, identity, generation):
+        db.execute(
+            "INSERT INTO tombstone VALUES (?, ?) "
+            "ON CONFLICT(fingerprint) DO UPDATE SET generation=MAX(generation, excluded.generation)",
+            (identity, generation),
+        )
+
+    @staticmethod
+    def _lookup(db, identity):
+        row = db.execute("SELECT item_id FROM managed WHERE identity=?", (identity,)).fetchone()
+        return row[0] if row else None
+
+    def mapped(self, identity):
+        with self.transaction() as db:
+            return self._lookup(db, identity)
+
+    def migration_required(self):
+        with self.transaction() as db:
+            return bool(db.execute("SELECT needs_migration FROM official_state").fetchone()[0])
+
+    @staticmethod
+    def _require_mapped(db):
+        if db.execute("SELECT needs_migration FROM official_state").fetchone()[0]:
+            raise reconciliation()
+        # A create may have committed without its acknowledgement. A later
+        # forget must not expose that item before its UUID becomes known.
+        if db.execute(
+            "SELECT 1 FROM queue q JOIN queue p ON p.seq < q.seq "
+            "AND json_extract(p.payload, '$.identity') = json_extract(q.payload, '$.hide') "
+            "AND json_extract(p.payload, '$.action') IN ('add','replace') "
+            "WHERE json_extract(q.payload, '$.hide') IS NOT NULL "
+            "AND NOT EXISTS (SELECT 1 FROM managed m "
+            "WHERE m.identity=json_extract(q.payload, '$.hide')) LIMIT 1"
+        ).fetchone():
+            raise BrainBroError("Recall awaits a pending identity.", code=ErrorCode.RECALL_BLOCKED)
+
     def enqueue(self, payload, *, hide=None, unhide=None, remote=True):
         operation = str(uuid4())
         with self._protect_mutation(hide), self.transaction() as db:
             db.execute("UPDATE generation SET n=n+1 WHERE id=1")
             generation = db.execute("SELECT n FROM generation WHERE id=1").fetchone()[0]
             if hide:
-                db.execute(
-                    "INSERT INTO tombstone VALUES (?, ?) "
-                    "ON CONFLICT(fingerprint) DO UPDATE SET generation=excluded.generation",
-                    (hide, generation),
-                )
+                self._hide(db, hide, generation)
+                item_id = self._lookup(db, hide)
+                if item_id:
+                    self._hide(db, item_key(item_id), generation)
             if remote:
                 db.execute(
                     "INSERT INTO queue(seq, operation, payload, unhide) VALUES (?, ?, ?, ?)",
@@ -234,24 +305,131 @@ class Outbox:
         if not notes:
             self.ensure_recall()
             return []
-        fingerprints = [fingerprint(note["title"]) for note in notes]
+        fingerprints = [
+            (fingerprint(note["title"]), item_key(note["id"])) for note in notes
+        ]
         with self._guard() as descriptor, self.transaction() as db:
             self._require_clean(descriptor)
-            # Only inspect these bounded candidates, not the entire tombstone history.
-            # Values are bound parameters; placeholders contain no user input.
-            placeholders = ",".join("?" for _ in fingerprints)
+            self._require_mapped(db)
+            keys = [key for pair in fingerprints for key in pair]
+            placeholders = ",".join("?" for _ in keys)
             hidden = {
                 row[0]
                 for row in db.execute(
                     f"SELECT fingerprint FROM tombstone WHERE fingerprint IN ({placeholders})",
-                    fingerprints,
+                    keys,
                 )
             }
             return [
                 note
-                for note, identity in zip(notes, fingerprints, strict=True)
-                if identity not in hidden
+                for note, identities in zip(notes, fingerprints, strict=True)
+                if not hidden.intersection(identities)
             ]
+
+    def begin_attempt(self, operation, credential, plan):
+        """Commit intent before sending a mutating request; retain it across restarts."""
+        with self.transaction() as db:
+            existing = db.execute(
+                "SELECT credential, started, plan FROM attempt WHERE operation=?", (operation,)
+            ).fetchone()
+            if existing:
+                old_credential, started, saved = existing
+                stored = json.loads(saved)
+                age = time.time() - started
+                if old_credential != credential or age < 0:
+                    raise reconciliation()
+                # BrainBro's capture receipts last 24 hours per connection.
+                # Leave a one-hour margin for clock skew and request duration.
+                if stored["kind"] == "capture" and age >= 23 * 3600:
+                    raise reconciliation()
+                return stored
+            db.execute(
+                "INSERT INTO attempt VALUES (?, ?, ?, ?)",
+                (operation, credential, time.time(), json.dumps(plan)),
+            )
+            return plan
+
+    def attempted(self, operation):
+        with self.transaction() as db:
+            row = db.execute("SELECT plan FROM attempt WHERE operation=?", (operation,)).fetchone()
+            return json.loads(row[0]) if row else None
+
+    def _finish(self, db, seq, operation, payload, unhide, result):
+        identity = payload["identity"]
+        action = payload["action"]
+        item_id = result.get("id")
+        if item_id is not None:
+            try:
+                item_id = str(UUID(item_id))
+            except (TypeError, ValueError, AttributeError):
+                raise reconciliation() from None
+        if action == "remove":
+            if item_id:
+                self._hide(db, item_key(item_id), seq)
+            db.execute("DELETE FROM managed WHERE identity=?", (identity,))
+        else:
+            if item_id is None:
+                raise reconciliation()
+            previous = payload.get("hide")
+            if previous and previous != identity:
+                db.execute("DELETE FROM managed WHERE identity=?", (previous,))
+            # A response may not bind an unrelated existing UUID to a new fact.
+            other = db.execute(
+                "SELECT identity FROM managed WHERE item_id=? AND identity<>?",
+                (item_id, identity),
+            ).fetchone()
+            if other:
+                raise reconciliation()
+            db.execute(
+                "INSERT INTO managed VALUES (?, ?) ON CONFLICT(identity) "
+                "DO UPDATE SET item_id=excluded.item_id",
+                (identity, item_id),
+            )
+            latest = db.execute(
+                "SELECT generation FROM tombstone WHERE fingerprint=?", (identity,)
+            ).fetchone()
+            if latest and latest[0] > seq:
+                self._hide(db, item_key(item_id), latest[0])
+            else:
+                db.execute(
+                    "DELETE FROM tombstone WHERE fingerprint=? AND generation<=?",
+                    (item_key(item_id), seq),
+                )
+        if unhide:
+            db.execute(
+                "DELETE FROM tombstone WHERE fingerprint=? AND generation<=?",
+                (unhide, seq),
+            )
+        db.execute("DELETE FROM attempt WHERE operation=?", (operation,))
+        db.execute("DELETE FROM queue WHERE seq=? AND operation=?", (seq, operation))
+
+    def reconcile_head(self, operation, item_id=None):
+        """Offline host administrator only, after verifying the actual remote result."""
+        descriptor = open_private(self.lock_path, create=False)
+        try:
+            fcntl.flock(descriptor, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            with self.transaction() as db:
+                row = db.execute(
+                    "SELECT seq, operation, payload, unhide FROM queue ORDER BY seq LIMIT 1"
+                ).fetchone()
+                if not row or row[1] != operation:
+                    raise reconciliation()
+                seq, _, raw, unhide = row
+                payload = json.loads(raw)
+                # Legacy pending operations must never be sent to the new API.
+                if "identity" not in payload:
+                    payload["identity"] = fact_key(payload["target"], payload["text"])
+                    if payload["action"] == "replace":
+                        payload["hide"] = fact_key(payload["target"], payload["previous"])
+                if payload["action"] != "remove" and not item_id:
+                    raise reconciliation()
+                if not item_id:
+                    item_id = self._lookup(db, payload["identity"])
+                self._finish(db, seq, operation, payload, unhide, {"id": item_id})
+        except OSError:
+            raise reconciliation() from None
+        finally:
+            os.close(descriptor)
 
     def queue_summary(self, *, offset=0, limit=20):
         """Metadata only; never return queued memory text."""
@@ -323,7 +501,10 @@ class Outbox:
                 return False
             seq, operation, payload, unhide = row
             try:
-                result = send(operation, json.loads(payload))
+                value = json.loads(payload)
+                if value.get("protocol") != 2:
+                    raise reconciliation()
+                result = send(operation, value)
                 if result.get("applied") is not True:
                     raise BrainBroError(
                         "BrainBro did not acknowledge the operation.",
@@ -337,12 +518,7 @@ class Outbox:
                     )
                 raise
             with self.transaction() as db:
-                if unhide:
-                    db.execute(
-                        "DELETE FROM tombstone WHERE fingerprint=? AND generation<=?",
-                        (unhide, seq),
-                    )
-                db.execute("DELETE FROM queue WHERE seq=? AND operation=?", (seq, operation))
+                self._finish(db, seq, operation, value, unhide, result)
             return True
         except OSError:
             raise BrainBroError(
