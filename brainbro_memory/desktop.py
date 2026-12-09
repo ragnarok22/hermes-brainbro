@@ -64,10 +64,16 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
     except DesktopError as error:
         return _failed(error)
     except BrainBroError as error:
-        if error.code is ErrorCode.RECALL_BLOCKED:
+        if error.code in (ErrorCode.RECALL_BLOCKED, ErrorCode.RECONCILIATION_REQUIRED):
             return _failed(
                 DesktopError("recall_blocked", "Memory requires administrator reconciliation.")
             )
+        if error.code in (
+            ErrorCode.UNSCOPED_CREDENTIAL,
+            ErrorCode.COLLECTION_MISMATCH,
+            ErrorCode.UNSUPPORTED_FEATURE,
+        ):
+            return _failed(DesktopError(error.code.value, "Check BrainBro collection access."))
         return _failed(
             DesktopError("search_failed", "BrainBro search failed. Check the connection and token.")
         )

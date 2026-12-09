@@ -353,8 +353,6 @@ class MemoryStore:
             raise BrainBroError("Unknown memory target.")
         if explicit and not self.writable:
             raise BrainBroError("BrainBro is in recall-only mode.")
-        if self.outbox.migration_required():
-            raise reconciliation()
         identity = fact_key(target, text)
         payload = {"protocol": 2, "action": action, "target": target, "text": text, "identity": identity}
         hide = None

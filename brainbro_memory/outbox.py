@@ -126,6 +126,10 @@ class Outbox:
                 "SELECT n FROM generation WHERE id=1"
             ).fetchone()[0] or db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
             db.execute("INSERT OR IGNORE INTO official_state VALUES (1, ?)", (bool(legacy),))
+            db.execute(
+                "UPDATE generation SET n=MAX(n, COALESCE((SELECT MAX(seq) FROM queue),0), "
+                "COALESCE((SELECT MAX(generation) FROM tombstone),0)) WHERE id=1"
+            )
 
     def _initialize_guard(self, directory):
         # Create a fixed-size, private marker before any local mutation. Keeping
@@ -266,12 +270,11 @@ class Outbox:
         # A create may have committed without its acknowledgement. A later
         # forget must not expose that item before its UUID becomes known.
         if db.execute(
-            "SELECT 1 FROM queue q JOIN queue p ON p.seq < q.seq "
-            "AND json_extract(p.payload, '$.identity') = json_extract(q.payload, '$.hide') "
-            "AND json_extract(p.payload, '$.action') IN ('add','replace') "
-            "WHERE json_extract(q.payload, '$.hide') IS NOT NULL "
+            "SELECT 1 FROM queue p JOIN tombstone t "
+            "ON t.fingerprint=json_extract(p.payload, '$.identity') AND t.generation>p.seq "
+            "WHERE json_extract(p.payload, '$.action') IN ('add','replace') "
             "AND NOT EXISTS (SELECT 1 FROM managed m "
-            "WHERE m.identity=json_extract(q.payload, '$.hide')) LIMIT 1"
+            "WHERE m.identity=t.fingerprint) LIMIT 1"
         ).fetchone():
             raise BrainBroError("Recall awaits a pending identity.", code=ErrorCode.RECALL_BLOCKED)
 
@@ -510,6 +513,8 @@ class Outbox:
                         "BrainBro did not acknowledge the operation.",
                         code=ErrorCode.INVALID_RESPONSE,
                     )
+                with self.transaction() as db:
+                    self._finish(db, seq, operation, value, unhide, result)
             except BrainBroError as exc:
                 with self.transaction() as db:
                     db.execute(
@@ -517,8 +522,6 @@ class Outbox:
                         (exc.code.value, seq, operation),
                     )
                 raise
-            with self.transaction() as db:
-                self._finish(db, seq, operation, value, unhide, result)
             return True
         except OSError:
             raise BrainBroError(
