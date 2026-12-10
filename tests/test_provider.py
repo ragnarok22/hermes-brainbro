@@ -36,23 +36,23 @@ def test_outage(initialized):
     assert "failed" in json.loads(result)["error"]
     assert "private detail" not in result
     store.remember.side_effect = BrainBroError("unavailable")
-    provider.on_memory_write("add", "user", "Uses uv")
+    provider.on_memory_write("add", "memory", "Uses uv")
 
 
 def test_mirror(initialized):
     provider, store = initialized
-    provider.on_memory_write("add", "user", "Uses uv")
-    store.remember.assert_called_once_with("user", "Uses uv")
+    provider.on_memory_write("add", "memory", "Uses uv")
+    store.remember.assert_called_once_with("memory", "Uses uv")
     previous = {"previous_content": "Uses uv"}
-    provider.on_memory_write("replace", "user", "Uses Ruff", previous)
-    store.replace.assert_called_once_with("user", "Uses uv", "Uses Ruff")
-    provider.on_memory_write("remove", "user", "Uses uv", previous)
-    store.forget.assert_called_once_with("user", "Uses uv")
+    provider.on_memory_write("replace", "memory", "Uses Ruff", previous)
+    store.replace.assert_called_once_with("memory", "Uses uv", "Uses Ruff")
+    provider.on_memory_write("remove", "memory", "Uses uv", previous)
+    store.forget.assert_called_once_with("memory", "Uses uv")
 
 
 def test_skip_unverified_mutation(initialized):
     provider, store = initialized
-    provider.on_memory_write("remove", "user", "Uses uv")
+    provider.on_memory_write("remove", "memory", "Uses uv")
     provider.on_memory_write("add", "unknown", "Uses uv")
     store.forget.assert_not_called()
     store.remember.assert_not_called()
@@ -79,7 +79,7 @@ def test_non_primary_cannot_write(hermes):
 def test_tools_and_lifecycle(hermes, initialized):
     provider, store = initialized
     other = hermes.provider.BrainBroMemoryProvider()
-    assert len(other.get_tool_schemas()) == 4
+    assert len(other.get_tool_schemas()) == 5
     assert next(entry for entry in other.get_config_schema() if entry["key"] == "api_token")[
         "secret"
     ]
@@ -91,14 +91,30 @@ def test_tools_and_lifecycle(hermes, initialized):
     store.search.return_value = []
     store.remember.return_value = {"queued": False, "synced": True, "locally_suppressed": False}
     store.forget.return_value = {"queued": False, "synced": True, "locally_suppressed": True}
+    store.replace.return_value = store.forget.return_value
     store.status.return_value = {"ready": True}
     for name, args, expected in (
         ("brainbro_search", {"query": "uv"}, {"items": []}),
-        ("brainbro_status", {}, {"ready": True}),
+        (
+            "brainbro_status",
+            {},
+            {
+                "ready": True,
+                "primary_memory_supported": True,
+                "native_memory_enabled": True,
+                "native_user_profile_enabled": True,
+                "memory_write_backend": "native",
+            },
+        ),
         (
             "brainbro_remember",
             {"text": "Uses uv"},
             {"queued": False, "synced": True, "locally_suppressed": False},
+        ),
+        (
+            "brainbro_update",
+            {"previous_text": "Uses uv", "text": "Uses Ruff"},
+            {"queued": False, "synced": True, "locally_suppressed": True},
         ),
         (
             "brainbro_forget",
@@ -107,7 +123,8 @@ def test_tools_and_lifecycle(hermes, initialized):
         ),
     ):
         assert json.loads(provider.handle_tool_call(name, args)) == expected
-    for name in ("brainbro_search", "brainbro_remember", "unknown"):
+    store.replace.assert_called_once_with("memory", "Uses uv", "Uses Ruff", explicit=True)
+    for name in ("brainbro_search", "brainbro_remember", "brainbro_update", "unknown"):
         assert "error" in json.loads(provider.handle_tool_call(name, {}))
     assert "error" in json.loads(other.handle_tool_call("brainbro_search", {"query": "uv"}))
     provider.sync_turn("user", "assistant")
@@ -135,7 +152,7 @@ def test_initialized_provider_refuses_a_different_caller(hermes, initialized):
     assert provider.prefetch("packages") == ""
     assert provider.recall_status() is None
     assert "error" in json.loads(provider.handle_tool_call("brainbro_search", {"query": "uv"}))
-    provider.on_memory_write("add", "user", "Uses uv")
+    provider.on_memory_write("add", "memory", "Uses uv")
     store.search.assert_not_called()
     store.remember.assert_not_called()
     with pytest.raises(hermes.profile.ProfileError, match="another Hermes profile"):
@@ -200,19 +217,67 @@ def test_readonly_and_failed_local_mutation(hermes):
         }
         prompt = provider.system_prompt_block()
         assert "read-only" in prompt and "untrusted" in prompt
-        for name in ("brainbro_remember", "brainbro_forget"):
+        for name in ("brainbro_remember", "brainbro_update", "brainbro_forget"):
             assert name not in prompt
             result = provider.handle_tool_call(name, {"text": "uv"})
             assert "read-write" in json.loads(result)["error"]
         provider.sync_turn("user", "assistant")
         store.return_value.replay.assert_not_called()
-        provider.on_memory_write("remove", "user", "uv", {"previous_content": "uv"})
-        store.return_value.forget.assert_called_once_with("user", "uv")
+        provider.on_memory_write("remove", "memory", "uv", {"previous_content": "uv"})
+        store.return_value.forget.assert_called_once_with("memory", "uv")
         store.return_value.forget.side_effect = BrainBroError("disk failure")
-        provider.on_memory_write("remove", "user", "uv", {"previous_content": "uv"})
+        provider.on_memory_write("remove", "memory", "uv", {"previous_content": "uv"})
         assert provider.prefetch("package managers") == ""
         assert "error" in json.loads(provider.handle_tool_call("brainbro_search", {"query": "uv"}))
         store.return_value.status.return_value = {"ready": True}
         result = json.loads(provider.handle_tool_call("brainbro_status", {}))
         assert result["ready"] is False and result["recall_disabled"] is True
         store.return_value.block_recall.assert_called_once_with()
+
+
+def test_user_profile_writes_stay_local(initialized):
+    provider, store = initialized
+    provider.on_memory_write("add", "user", "Private user preference")
+    provider.on_memory_write("replace", "user", "New preference", {"previous_content": "Old"})
+    provider.on_memory_write("remove", "user", "Private preference")
+    store.remember.assert_not_called()
+    store.replace.assert_not_called()
+    store.forget.assert_not_called()
+    store.block_recall.assert_not_called()
+
+
+def test_primary_brainbro_memory(hermes):
+    hermes.builtin.get_builtin_memory_store_flags.return_value = (False, True)
+    with patch.object(hermes.provider, "MemoryStore", autospec=True) as store:
+        store.return_value.settings = hermes.profile.profile_settings(hermes.home)
+        provider = hermes.provider.BrainBroMemoryProvider()
+        provider.initialize("primary", agent_context="primary")
+        prompt = provider.system_prompt_block()
+        assert "primary store" in prompt and "MEMORY.md" in prompt and "USER.md" in prompt
+        assert "brainbro_update" in prompt
+        store.return_value.status.return_value = {"ready": True}
+        status = json.loads(provider.handle_tool_call("brainbro_status", {}))
+        assert status["memory_write_backend"] == "brainbro"
+        assert not status["native_memory_enabled"] and status["native_user_profile_enabled"]
+        provider.on_memory_write("add", "memory", "Do not mirror disabled native store")
+        store.return_value.remember.assert_not_called()
+        store.return_value.remember.return_value = {"queued": True, "synced": False}
+        result = json.loads(provider.handle_tool_call("brainbro_remember", {"text": "Uses uv"}))
+        assert result["queued"] and not result["synced"]
+        assert "error" in json.loads(
+            provider.handle_tool_call("brainbro_update", {"text": "Uses Ruff"})
+        )
+
+
+def test_availability_reports_safe_reason(hermes):
+    provider = hermes.provider.BrainBroMemoryProvider()
+    hermes.env.pop("BRAINBRO_API_TOKEN")
+    assert not provider.is_available()
+    assert "BRAINBRO_API_TOKEN" in provider.unavailable_reason()
+    hermes.env["BRAINBRO_API_TOKEN"] = "invalid token with private value"
+    assert not provider.is_available()
+    assert provider.unavailable_reason() == "Invalid BrainBro token."
+    hermes.env["BRAINBRO_API_TOKEN"] = "valid-token"
+    hermes.secrets.serves_routed_profile.return_value = True
+    assert not provider.is_available()
+    assert "profile scope" in provider.unavailable_reason()

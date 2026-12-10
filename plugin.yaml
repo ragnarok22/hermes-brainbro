@@ -17,6 +17,7 @@ provides_tools:
   - brainbro_status
   - brainbro_search
   - brainbro_remember
+  - brainbro_update
   - brainbro_forget
 requires_env:
   - BRAINBRO_MCP_URL

@@ -61,7 +61,7 @@ def _profile_env(home: Path) -> dict[str, str]:
     for name in ENV_BY_FIELD.values():
         value = owned.get(name)
         if (value is not None and "${" in value) or scoped.get(name) != value:
-            raise ValueError("Shared or overridden BrainBro profile settings are not supported.")
+            raise ProfileError("Shared or overridden BrainBro profile settings are not supported.")
     return owned
 
 

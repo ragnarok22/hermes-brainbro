@@ -5,16 +5,20 @@ A standalone memory provider for [Hermes Agent](https://github.com/NousResearch/
 ## What it does
 
 - Recalls relevant BrainBro notes automatically before non-trivial turns.
-- In opt-in read-write mode, durably mirrors successful native Hermes memory additions, replacements and removals.
-- Exposes search and status tools. Remember and archive tools are shown only to
-  primary agents in read-write mode.
+- In read-write mode, can replace native agent memory (MEMORY.md) or mirror it in hybrid mode; USER.md stays local.
+- Exposes search and status tools. Remember, update and archive tools are shown
+  only to primary agents in read-write mode.
 - Uses the official BrainBro MCP API with collection-restricted credentials and no extra runtime Python dependency.
 - Binds credentials and a default write collection to each Hermes profile; fails open on remote outages.
 - Adds collection browsing and an explicit notebook manager in Hermes Desktop.
 
-This is an initial integration, not an independent LLM-based conversation extraction service. Hermes decides which durable facts to remember through its memory tool. It does not automatically export full turns.
+This is an initial integration, not an independent LLM-based conversation extraction service. Hermes decides which durable facts to remember through its native memory tool or BrainBro's direct tools. It does not automatically export full turns.
 
 ## Install
+
+**Agent-led installation:** ask your Hermes agent to follow [INSTRUCTION.md](INSTRUCTION.md).
+It covers installation, secure configuration, gateway reload, live verification,
+existing-memory review, primary-memory activation and rollback.
 
 Requires **Hermes Agent 0.23.6 or newer**. CI tests both **0.23.6** and **1.0.0**.
 For the CLI, use the full commit SHA of the
@@ -86,9 +90,36 @@ and local suppressions in the previous collection. For an existing installation,
 set the previous destination explicitly using the new variable before restarting;
 the previous configuration key is not supported.
 
-Start a new session or restart the gateway after setup or credential changes.
+After installing or updating plugin code, restart the gateway/plugin host so the
+running process actually loads the new revision. Start a fresh real agent
+session after setup or credential changes; a separate CLI diagnosis can load
+new code while an older gateway remains in memory.
 Each profile needs its own literal settings. Shell exports are ignored, and
 symlinked `.env` files, template references and shared overrides are rejected. Ask the agent to run `brainbro_status` to verify the remote contract, collection permission and pending writes. Do not enable `read-write` until the read-only smoke test passes.
+
+### BrainBro as primary agent memory
+
+The recommended read-write setup disables native MEMORY.md after a successful
+live gateway smoke test, keeping USER.md local. See [INSTRUCTION.md](INSTRUCTION.md)
+for the staged activation command. Existing MEMORY.md is preserved and its
+entries must be verified remotely or explicitly retained locally before
+cutover. Selecting the provider or saving settings alone does not disable the
+native store; this prevents silent memory loss during an upgrade.
+
+```yaml
+memory:
+  provider: brainbro
+  memory_enabled: false
+  user_profile_enabled: true
+```
+
+Both supported Hermes versions implement these independent flags. BrainBro
+automatically adapts its session instructions and exposes direct memory tools
+in read-write mode. Keep MEMORY.md enabled for hybrid or recall-only use.
+Restore native memory before disabling/uninstalling BrainBro or switching a
+primary-memory profile to recall-only. Historical USER.md mirrors are not
+automatically removed; previously queued user writes are retained and blocked
+for explicit reconciliation, not silently sent.
 
 ## Hermes Desktop
 
@@ -161,9 +192,10 @@ the Desktop half is installed separately.
 - `brainbro_status`: reports endpoint reachability, authentication when verified,
   the default collection and its permissions, and the probe latency in
   milliseconds. It also shows the pending count and any saved error on the first
-  queued operation. It does not expose credentials or note bodies.
-- `brainbro_remember`, `brainbro_forget`: primary-agent, read-write operations. An accepted local queue entry is not a successful remote write. Forget archives only a UUID managed by this profile, and only if the note still contains exactly the original fact and is not shared outside the scope or public. It does not delete history. Unmapped facts do not trigger an archive of someone else's note.
-- Native add/replace/remove operations are queued. After a completed primary turn
+  queued operation. In an agent session it also reports the native memory flags,
+  primary-memory support and actual write backend. It does not expose credentials or note bodies.
+- `brainbro_remember`, `brainbro_update`, `brainbro_forget`: primary-agent, read-write operations. Update takes the exact previous managed fact and the new fact; it never creates an unrelated note when the old fact is unmapped. A queued initial save must synchronize before it can be updated. An accepted local queue entry is not a successful remote write. Forget archives only a UUID managed by this profile, and only if the note still contains exactly the original fact and is not shared outside the scope or public. It does not delete history. Unmapped facts do not trigger an archive of someone else's note.
+- Native MEMORY.md add/replace/remove operations are queued in hybrid mode. USER.md writes are never forwarded. Direct BrainBro memory writes use the same durable queue. After a completed primary turn
   in `read-write` mode the provider replays up to five pending mutations in order,
   stopping on the first failure. The queue and the error on its first pending
   operation survive a restart.
@@ -187,7 +219,7 @@ python -m brainbro_memory.recovery --home PROFILE_HOME --endpoint MCP_URL --coll
 
 No token is needed. A nonempty queue prevents clearing. After manually verifying the remote outcome of the current FIFO head, an administrator may explicitly acknowledge it with `--confirm-reconciled --acknowledge-operation OPERATION_UUID --item-id REMOTE_ITEM_UUID` (the item ID is required for add/replace; include it for remove if known). This records the verified mapping or suppression and advances only that head; it never sends a remote request. Use a separate `--confirm-reconciled` after the entire queue and legacy notes are reconciled. The utility never discards pending operations automatically. Back up the private SQLite, lock and guard files together. If the entire filesystem was unwritable, a crash occurred before Hermes called the hook, or the state was lost/restored, keep recall disabled until manual reconciliation; no local marker can prove those cases safe.
 
-Before rollback, disable the external provider and retain the private state and backup. Revoking the scoped token prevents further remote use. Do not delete an outbox containing unacknowledged operations.
+Before rollback, restore native memory with the activation utility, disable the external provider, and retain the private state and backup. Revoking the scoped token prevents further remote use. Do not delete an outbox containing unacknowledged operations.
 
 ## Development
 

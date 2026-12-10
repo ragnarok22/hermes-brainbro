@@ -51,7 +51,9 @@ allowed-unresolved-imports = [
     "agent.memory_provider",
     "agent.secret_scope",
     "hermes_cli.config",
+    "hermes_cli.config_backend",
     "hermes_constants",
+    "tools.memory_tool",
 ]
 
 [tool.ty.environment]

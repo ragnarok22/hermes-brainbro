@@ -36,6 +36,9 @@ def hermes(tmp_path):
         load_env_file=Mock(side_effect=lambda path: dict(env)),
         serves_routed_profile=Mock(return_value=False),
     )
+    builtin = types.ModuleType("tools.memory_tool")
+    builtin.get_builtin_memory_store_flags = Mock(return_value=(True, True))
+    builtin.ENTRY_DELIMITER = "\n§\n"
     constants = types.ModuleType("hermes_constants")
     constants.__dict__.update(
         get_hermes_home=Mock(return_value=str(tmp_path)),
@@ -49,6 +52,7 @@ def hermes(tmp_path):
             "agent.memory_provider": memory,
             "agent.secret_scope": secrets,
             "hermes_constants": constants,
+            "tools.memory_tool": builtin,
         },
     ):
         yield SimpleNamespace(
@@ -56,6 +60,7 @@ def hermes(tmp_path):
             env=env,
             secrets=secrets,
             constants=constants,
+            builtin=builtin,
             provider=importlib.import_module("brainbro_memory.provider"),
             desktop=importlib.import_module("brainbro_memory.desktop"),
             profile=importlib.import_module("brainbro_memory.profile"),

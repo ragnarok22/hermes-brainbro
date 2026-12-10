@@ -26,8 +26,11 @@ and endpoints with private hostnames out of reports.
   validates the visible hierarchy, rejects unrestricted credentials and refuses
   to redirect writes if the default becomes inaccessible. Scoped personal tokens
   retain all server-granted permissions, even in local recall-only mode.
-- Recall-only is the default. Remote writes require read-write mode, a primary
-  agent, and explicit server-side permission. Private local SQLite state stores
+- Recall-only is the default. Primary-memory cutover is an explicit verified
+  setup operation, not a side effect of installing or editing plugin settings.
+  Existing native files remain intact; USER.md writes are not forwarded.
+  Old pending user-profile writes require reconciliation. Remote writes require
+  read-write mode, a primary agent, and explicit server-side permission. Private local SQLite state stores
   queued facts and tombstones; protect and back it up with the profile. Local
   state loss requires reconciliation; archive is not permanent deletion.
 - HTTP is accepted only on loopback. Keep TLS verification enabled for remote
