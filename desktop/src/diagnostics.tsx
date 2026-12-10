@@ -63,6 +63,7 @@ const errors: Record<string, string> = {
   invalid_response: 'BrainBro returned an unsupported response.',
   recall_blocked: 'Recall is blocked until an administrator reconciles memory.',
 }
+const queueLimit = 20
 
 function describeError(code: string | undefined, fallback: string) {
   return code && Object.hasOwn(errors, code) ? errors[code] : fallback
@@ -72,10 +73,12 @@ export function Diagnostics({
   route,
   epoch,
   label,
+  visible,
 }: {
   route: ProfileRoute
   epoch: number
   label: string
+  visible: boolean
 }) {
   const headingId = useId()
   const active = useRef(false)
@@ -114,7 +117,7 @@ export function Diagnostics({
         action === 'retry_sync'
           ? { confirm: true }
           : action === 'queue_page'
-            ? { offset, limit: 20 }
+            ? { offset, limit: queueLimit }
             : {},
         current,
       )
@@ -141,7 +144,7 @@ export function Diagnostics({
             error: false,
             text: result.applied
               ? 'One pending operation synced.'
-              : 'No operation was applied. Check the queue below.',
+              : 'No operation was applied. Inspect the queue for details.',
           })
         }
       }
@@ -158,17 +161,16 @@ export function Diagnostics({
   }
 
   return (
-    <div className="bb-notebook-page bb-notebook-diagnostics">
+    <>
       <section className="bb-notebook-state" aria-labelledby={headingId}>
-        <h2 id={headingId}>Connection and sync</h2>
+        <h2 id={headingId}>Agent status</h2>
         <p>
           Check the saved BrainBro configuration for <strong>{label}</strong>.
         </p>
         <DiagnosticSummary connection={connection} sync={sync} />
-        <div className="bb-notebook-diagnostic-actions">
+        <div className="bb-notebook-actions">
           <Button
             type="button"
-            variant="outline"
             disabled={!!pending}
             onClick={() => void run('status')}
           >
@@ -188,7 +190,9 @@ export function Diagnostics({
             disabled={!!pending}
             onClick={() => void run('queue_page')}
           >
-            Inspect pending operations
+            {pending === 'queue_page'
+              ? 'Inspecting queue…'
+              : 'Inspect pending operations'}
           </Button>
           {canRetry ? (
             <Button
@@ -201,53 +205,19 @@ export function Diagnostics({
             </Button>
           ) : null}
         </div>
-        {queuePage ? (
-          <section aria-label="Pending operation metadata">
-            <p>Operation metadata only; note content is never shown here.</p>
-            <ul className="bb-notebook-notes">
-              {queuePage.items.map((item) => (
-                <li className="bb-notebook-note" key={item.operation_id}>
-                  <h3>
-                    #{item.sequence} · {item.action} · {item.target}
-                  </h3>
-                  <p>
-                    {item.last_error
-                      ? describeError(item.last_error, 'Sync error')
-                      : 'Pending'}
-                  </p>
-                </li>
-              ))}
-            </ul>
-            {!queuePage.items.length ? <p>No pending operations.</p> : null}
-            <div className="bb-notebook-diagnostic-actions">
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!!pending || queueOffset === 0}
-                onClick={() =>
-                  void run('queue_page', Math.max(0, queueOffset - 20))
-                }
-              >
-                Previous operations
-              </Button>
-              <Button
-                type="button"
-                variant="outline"
-                disabled={!!pending || queuePage.next_offset === null}
-                onClick={() =>
-                  void run('queue_page', queuePage.next_offset ?? 0)
-                }
-              >
-                Next operations
-              </Button>
-            </div>
-          </section>
-        ) : null}
         {feedback ? (
           <p role={feedback.error ? 'alert' : 'status'}>{feedback.text}</p>
         ) : null}
       </section>
-      {confirm ? (
+      {queuePage ? (
+        <PendingOperations
+          page={queuePage}
+          offset={queueOffset}
+          busy={!!pending}
+          onPage={(offset) => void run('queue_page', offset)}
+        />
+      ) : null}
+      {confirm && visible ? (
         <ConfirmDialog
           open
           onClose={() => setConfirm(false)}
@@ -257,7 +227,63 @@ export function Diagnostics({
           confirmLabel="Retry one operation"
         />
       ) : null}
-    </div>
+    </>
+  )
+}
+
+function PendingOperations({
+  page,
+  offset,
+  busy,
+  onPage,
+}: {
+  page: QueuePage
+  offset: number
+  busy: boolean
+  onPage: (offset: number) => void
+}) {
+  const headingId = useId()
+  return (
+    <section className="bb-notebook-state" aria-labelledby={headingId}>
+      <h2 id={headingId}>Pending operations</h2>
+      <p>Operation metadata only; note content is never shown here.</p>
+      {page.items.length ? (
+        <ul className="bb-notebook-notes">
+          {page.items.map((item) => (
+            <li className="bb-notebook-note" key={item.operation_id}>
+              <h3>
+                #{item.sequence} · {item.action} · {item.target}
+              </h3>
+              <p>
+                {item.last_error
+                  ? describeError(item.last_error, 'Sync error')
+                  : 'Pending'}
+              </p>
+            </li>
+          ))}
+        </ul>
+      ) : (
+        <p>No pending operations.</p>
+      )}
+      <div className="bb-notebook-actions">
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || offset === 0}
+          onClick={() => onPage(Math.max(0, offset - queueLimit))}
+        >
+          Previous operations
+        </Button>
+        <Button
+          type="button"
+          variant="outline"
+          disabled={busy || page.next_offset === null}
+          onClick={() => onPage(page.next_offset ?? 0)}
+        >
+          Next operations
+        </Button>
+      </div>
+    </section>
   )
 }
 
@@ -287,7 +313,7 @@ function DiagnosticSummary({
     : 'None recorded'
 
   return (
-    <dl className="bb-notebook-diagnostic-summary">
+    <dl className="bb-notebook-metrics">
       <div>
         <dt>Connection</dt>
         <dd>{connectionLabel}</dd>

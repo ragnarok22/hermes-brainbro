@@ -8,9 +8,9 @@ import {
   ScrollArea,
   useGatewayActivationEpoch,
 } from '@hermes/plugin-sdk'
-import React, {
-  type FormEvent,
+import {
   type Dispatch,
+  type FormEvent,
   type SetStateAction,
   useEffect,
   useId,
@@ -20,9 +20,34 @@ import React, {
 import { type AgentRoster, agentGroups, routeKey } from './agents'
 import { CollectionBrowser, type OpenNote } from './browser'
 import { Diagnostics } from './diagnostics'
+import { useLayoutEffect } from './react-hooks'
 import { type Note, type SearchState, searchAgent } from './search'
 import { notebookStyles } from './styles'
 
+const sections = {
+  search: {
+    label: 'Search',
+    icon: 'search',
+    title: 'Search notes',
+    description: 'Find saved memories across your authorized collections.',
+  },
+  collections: {
+    label: 'Collections',
+    icon: 'folder',
+    title: 'Collections',
+    description:
+      'Browse your notebook and manage notes when writes are allowed.',
+  },
+  connection: {
+    label: 'Connection & sync',
+    icon: 'pulse',
+    title: 'Connection and sync',
+    description:
+      'Check BrainBro access and inspect the selected agent’s sync queue.',
+  },
+}
+const sectionOrder = ['search', 'collections', 'connection'] as const
+type Section = (typeof sectionOrder)[number]
 type View = 'notes' | 'connection'
 
 export function App({
@@ -35,22 +60,25 @@ export function App({
   const epoch = useGatewayActivationEpoch()
   const [attempt, setAttempt] = useState(0)
   const [selected, setSelected] = useState('')
+  const [section, setSection] = useState<Section>('search')
+  const [collapsed, setCollapsed] = useState(false)
 
   return (
-    <>
+    <div className="bb-notebook">
       <style>{notebookStyles}</style>
-      <ScrollArea className="h-full min-h-0 w-full">
-        <Notebook
-          key={`${epoch}:${attempt}`}
-          epoch={epoch}
-          view={view}
-          openNote={openNote}
-          selected={selected}
-          setSelected={setSelected}
-          reload={() => setAttempt((value) => value + 1)}
-        />
-      </ScrollArea>
-    </>
+      <Notebook
+        key={`${epoch}:${attempt}`}
+        epoch={epoch}
+        section={view === 'connection' ? 'connection' : section}
+        navigate={view === 'connection' ? undefined : setSection}
+        collapsed={collapsed}
+        toggleNavigation={() => setCollapsed((value) => !value)}
+        openNote={openNote}
+        selected={selected}
+        setSelected={setSelected}
+        reload={() => setAttempt((value) => value + 1)}
+      />
+    </div>
   )
 }
 
@@ -68,7 +96,7 @@ function useAgentRoutes(
     : rosterFailed
       ? 'Reload agents to try again.'
       : groups.length
-        ? 'Choose a Hermes agent to start searching.'
+        ? 'Choose a Hermes agent to access its BrainBro notebook.'
         : 'Connect a Hermes agent, then reload the list.'
 
   useEffect(() => {
@@ -106,14 +134,20 @@ function useAgentRoutes(
 function Notebook({
   epoch,
   reload,
-  view,
+  section,
+  navigate,
+  collapsed,
+  toggleNavigation,
   openNote,
   selected,
   setSelected,
 }: {
   epoch: number
   reload: () => void
-  view: View
+  section: Section
+  navigate?: (section: Section) => void
+  collapsed: boolean
+  toggleNavigation: () => void
   openNote?: OpenNote
   selected: string
   setSelected: Dispatch<SetStateAction<string>>
@@ -125,13 +159,24 @@ function Notebook({
   const agent = groups
     .flatMap((group) => group.agents)
     .find((item) => item.key === selected)
+  const noAgent = (
+    <section className="bb-notebook-state">
+      <h2>{loading ? 'Loading agents' : 'No agent selected'}</h2>
+      <p>{guidance}</p>
+    </section>
+  )
 
   return (
-    <div className="bb-notebook">
+    <>
       <header className="bb-notebook-bar">
         <div className="bb-notebook-brand">
-          <Codicon name="notebook" size={18} />
-          <strong>BrainBro</strong>
+          <span className="bb-notebook-brand-icon" aria-hidden="true">
+            <Codicon name="notebook" size={17} />
+          </span>
+          <div>
+            <strong>BrainBro</strong>
+            <span>Memory workspace</span>
+          </div>
         </div>
         <div className="bb-notebook-agents">
           <label className="bb-notebook-picker">
@@ -168,39 +213,120 @@ function Notebook({
           </Button>
         </div>
       </header>
-      {rosterFailed ? (
-        <p className="bb-notebook-roster-error" role="alert">
-          Could not load Hermes agents. Check your connection and reload the
-          list.
-        </p>
-      ) : null}
-      {view === 'notes' ? (
-        <Search
-          key={`search:${agent?.key ?? 'no-agent'}`}
-          route={agent?.route}
-          epoch={epoch}
-          label={agent?.label}
-          guidance={guidance}
-          reload={reload}
-          openNote={openNote}
-        />
-      ) : null}
-      {agent ? (
-        <Diagnostics
-          key={`diagnostics:${agent.key}`}
-          route={agent.route}
-          epoch={epoch}
-          label={agent.label}
-        />
-      ) : view === 'connection' ? (
-        <div className="bb-notebook-page">
-          <section className="bb-notebook-state">
-            <h2>Connection and sync</h2>
-            <p>{guidance}</p>
-          </section>
+      <div className="bb-notebook-layout">
+        {navigate ? (
+          <SectionNavigation
+            active={section}
+            collapsed={collapsed}
+            toggle={toggleNavigation}
+            navigate={navigate}
+          />
+        ) : null}
+        <div className="bb-notebook-workspace" key={agent?.key ?? 'no-agent'}>
+          {(navigate ? sectionOrder : (['connection'] as const)).map((id) => (
+            <div className="bb-notebook-pane" key={id} hidden={section !== id}>
+              <ScrollArea className="h-full min-h-0 w-full">
+                <main className="bb-notebook-page">
+                  <div className="bb-notebook-heading">
+                    <h1>{sections[id].title}</h1>
+                    <p>{sections[id].description}</p>
+                  </div>
+                  {rosterFailed ? (
+                    <p className="bb-notebook-roster-error" role="alert">
+                      Could not load Hermes agents. Check your connection and
+                      reload the list.
+                    </p>
+                  ) : null}
+                  {id === 'search' ? (
+                    <Search
+                      route={agent?.route}
+                      epoch={epoch}
+                      label={agent?.label}
+                      guidance={guidance}
+                      reload={reload}
+                    />
+                  ) : !agent ? (
+                    noAgent
+                  ) : id === 'collections' ? (
+                    <CollectionBrowser
+                      route={agent.route}
+                      epoch={epoch}
+                      openNote={openNote}
+                      visible={section === id}
+                    />
+                  ) : (
+                    <Diagnostics
+                      route={agent.route}
+                      epoch={epoch}
+                      label={agent.label}
+                      visible={section === id}
+                    />
+                  )}
+                </main>
+              </ScrollArea>
+            </div>
+          ))}
         </div>
-      ) : null}
-    </div>
+      </div>
+    </>
+  )
+}
+
+function SectionNavigation({
+  active,
+  collapsed,
+  toggle,
+  navigate,
+}: {
+  active: Section
+  collapsed: boolean
+  toggle: () => void
+  navigate: (section: Section) => void
+}) {
+  return (
+    <nav
+      aria-label="BrainBro sections"
+      className="bb-notebook-nav"
+      data-collapsed={collapsed}
+    >
+      <p className="bb-notebook-nav-caption">Workspace</p>
+      <div className="bb-notebook-nav-items">
+        {sectionOrder.map((id) => {
+          const { label, icon } = sections[id]
+          return (
+            <Button
+              key={id}
+              type="button"
+              variant="ghost"
+              className="bb-notebook-nav-button"
+              aria-current={active === id ? 'page' : undefined}
+              aria-label={label}
+              title={label}
+              onClick={() => navigate(id)}
+            >
+              <span className="bb-notebook-nav-icon" aria-hidden="true">
+                <Codicon name={icon} size={17} />
+              </span>
+              <span className="bb-notebook-nav-label">{label}</span>
+            </Button>
+          )
+        })}
+      </div>
+      <Button
+        type="button"
+        variant="ghost"
+        className="bb-notebook-nav-toggle"
+        aria-label={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+        title={collapsed ? 'Expand navigation' : 'Collapse navigation'}
+        onClick={toggle}
+      >
+        <Codicon
+          name={collapsed ? 'chevron-right' : 'chevron-left'}
+          size={16}
+        />
+        <span className="bb-notebook-nav-label">Collapse</span>
+      </Button>
+    </nav>
   )
 }
 
@@ -210,14 +336,12 @@ function Search({
   label,
   guidance,
   reload,
-  openNote,
 }: {
   route: ProfileRoute | undefined
   epoch: number
   label: string | undefined
   guidance: string
   reload: () => void
-  openNote?: OpenNote
 }) {
   const queryId = useId()
   const hintId = useId()
@@ -226,7 +350,7 @@ function Search({
   const active = useRef(false)
   const pending = state.type === 'pending'
 
-  React.useLayoutEffect(() => {
+  useLayoutEffect(() => {
     active.current = true
     return () => {
       active.current = false
@@ -245,17 +369,14 @@ function Search({
   }
 
   return (
-    <main className="bb-notebook-page" aria-labelledby="brainbro-heading">
-      <section className="bb-notebook-cover">
-        <div className="bb-notebook-emblem" aria-hidden="true">
-          <Codicon name="notebook" size={25} />
-        </div>
-        <h1 id="brainbro-heading">Find a saved note</h1>
-        <p className="bb-notebook-intro">
-          Search the BrainBro notes connected to your Hermes agent.
-        </p>
-        <form className="bb-notebook-form" onSubmit={submit}>
-          <label htmlFor={queryId}>Search notes</label>
+    <>
+      <div className="bb-notebook-state bb-notebook-search">
+        <form
+          className="bb-notebook-form"
+          aria-label="Search saved notes"
+          onSubmit={submit}
+        >
+          <label htmlFor={queryId}>Find a saved note</label>
           <div className="bb-notebook-controls">
             <Input
               id={queryId}
@@ -274,7 +395,7 @@ function Search({
               aria-disabled={pending || undefined}
             >
               <Codicon name="search" size={16} />
-              Search
+              {pending ? 'Searching…' : 'Search'}
             </Button>
           </div>
           <p id={hintId} className="bb-notebook-hint">
@@ -287,15 +408,12 @@ function Search({
             )}
           </p>
         </form>
-      </section>
+      </div>
       <p className="bb-notebook-announcement" role="status">
         {searchAnnouncement(state)}
       </p>
       <SearchFeedback state={state} reload={reload} />
-      {route ? (
-        <CollectionBrowser route={route} epoch={epoch} openNote={openNote} />
-      ) : null}
-    </main>
+    </>
   )
 }
 
@@ -328,32 +446,29 @@ function SearchFeedback({
       </section>
     )
   }
-  if (state.type === 'pending')
-    return (
-      <p className="bb-notebook-progress" aria-hidden="true">
-        Searching notes…
-      </p>
-    )
   if (state.type !== 'results') return null
 
   const count = state.items.length
   return (
-    <section aria-labelledby="brainbro-results">
-      <h2 id="brainbro-results" className="bb-notebook-results-heading">
-        {count ? 'Search results' : 'No matching notes'}
-      </h2>
-      <p className="bb-notebook-result-count">
-        {count
-          ? searchAnnouncement(state)
-          : 'Try a shorter phrase or a different detail you remember.'}
-      </p>
+    <section
+      aria-label={count ? 'Search results' : 'No matching notes'}
+      className={count ? undefined : 'bb-notebook-state'}
+    >
+      <div className="bb-notebook-section-heading">
+        <h2>{count ? 'Search results' : 'No matching notes'}</h2>
+        {count ? (
+          <span className="bb-notebook-count">{searchAnnouncement(state)}</span>
+        ) : null}
+      </div>
       {count ? (
         <ul className="bb-notebook-notes">
           {state.items.map((note) => (
             <NoteResult key={note.id} note={note} />
           ))}
         </ul>
-      ) : null}
+      ) : (
+        <p>Try a shorter phrase or a different detail you remember.</p>
+      )}
     </section>
   )
 }

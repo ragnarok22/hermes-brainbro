@@ -1,5 +1,6 @@
 import {
   Button,
+  Codicon,
   ConfirmDialog,
   gatewayActivationEpoch,
   Input,
@@ -139,15 +140,19 @@ export function CollectionBrowser({
   route,
   epoch,
   openNote,
+  visible,
 }: {
   route: ProfileRoute
   epoch: number
   openNote?: OpenNote
+  visible: boolean
 }) {
   const collectionNameId = useId()
   const noteTitleId = useId()
+  const inspectorId = useId()
   const active = useRef(false)
   const busy = useRef(false)
+  const inspector = useRef<HTMLElement>(null)
   const [page, setPage] = useState<Page | null>(null)
   const [offset, setOffset] = useState(0)
   const [detail, setDetail] = useState<Detail | null>(null)
@@ -162,12 +167,21 @@ export function CollectionBrowser({
   const [error, setError] = useState('')
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
+  const editorType = editor?.type
   useLayoutEffect(() => {
     active.current = true
     return () => {
       active.current = false
     }
   }, [])
+
+  useLayoutEffect(() => {
+    const pane = inspector.current
+    if (!pane || pane.closest('[hidden]')) return
+    pane.focus({ preventScroll: true })
+    pane.scrollIntoView?.({ block: 'nearest', inline: 'nearest' })
+  }, [detail, editorType])
+
   const current = () => active.current && epoch === gatewayActivationEpoch()
   const can = (action: Action) => catalog?.capabilities[action] === true
   const paramsFor = (params: Record<string, unknown>) =>
@@ -400,61 +414,44 @@ export function CollectionBrowser({
     if (!detail?.editable || !detail.version || !catalog) return null
     return (
       <>
-        {can('edit_note') ? (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending || !!editor}
-            onClick={editNote}
-          >
-            Edit note
-          </Button>
-        ) : null}
         {can('organize_note') ? (
-          <div className="bb-notebook-editor">
-            <label className="bb-notebook-picker">
-              <span>Add to collection</span>
-              <select
-                value={organizeTo}
-                disabled={pending}
-                onChange={(event) => setOrganizeTo(event.target.value)}
+          <details className="bb-notebook-disclosure">
+            <summary>Add to collection</summary>
+            <div className="bb-notebook-editor">
+              <label className="bb-notebook-picker">
+                <span>Destination</span>
+                <select
+                  value={organizeTo}
+                  disabled={pending}
+                  onChange={(event) => setOrganizeTo(event.target.value)}
+                >
+                  <option value="">Choose collection</option>
+                  {catalog.collections
+                    .filter((item) => !detail.collections.includes(item.id))
+                    .map((item) => (
+                      <option key={item.id} value={item.id}>
+                        {collectionLabel(item, catalog.collections)}
+                      </option>
+                    ))}
+                </select>
+              </label>
+              <Button
+                type="button"
+                disabled={pending || !organizeTo}
+                onClick={() =>
+                  void mutate('organize_note', {
+                    id: detail.id,
+                    version: detail.version,
+                    collection_id: organizeTo,
+                  })
+                }
               >
-                <option value="">Choose collection</option>
-                {catalog.collections
-                  .filter((item) => !detail.collections.includes(item.id))
-                  .map((item) => (
-                    <option key={item.id} value={item.id}>
-                      {collectionLabel(item, catalog.collections)}
-                    </option>
-                  ))}
-              </select>
-            </label>
-            <Button
-              type="button"
-              disabled={pending || !organizeTo}
-              onClick={() =>
-                void mutate('organize_note', {
-                  id: detail.id,
-                  version: detail.version,
-                  collection_id: organizeTo,
-                })
-              }
-            >
-              Add to collection
-            </Button>
-          </div>
+                Add to collection
+              </Button>
+            </div>
+          </details>
         ) : null}
-        {can('archive_note') ? (
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending}
-            onClick={() => setArchiveOpen(true)}
-          >
-            Archive note
-          </Button>
-        ) : null}
-        {archiveOpen ? (
+        {archiveOpen && visible ? (
           <ConfirmDialog
             open={archiveOpen}
             title="Archive this note?"
@@ -486,106 +483,128 @@ export function CollectionBrowser({
             Note exceeds the display limit. Open BrainBro for the full text.
           </p>
         ) : null}
-        {renderNoteActions()}
-        {openNote ? (
-          <Button type="button" variant="outline" onClick={() => void open()}>
-            Open in BrainBro
+        <div className="bb-notebook-actions">
+          {detail.editable && detail.version && can('edit_note') ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending || !!editor}
+              onClick={editNote}
+            >
+              Edit note
+            </Button>
+          ) : null}
+          {openNote ? (
+            <Button type="button" variant="outline" onClick={() => void open()}>
+              Open in BrainBro
+            </Button>
+          ) : null}
+          {detail.editable && detail.version && can('archive_note') ? (
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => setArchiveOpen(true)}
+            >
+              Archive note
+            </Button>
+          ) : null}
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={pending}
+            onClick={() => {
+              setDetail(null)
+              setEditor(null)
+            }}
+          >
+            Close note
           </Button>
-        ) : null}
-        <Button
-          type="button"
-          variant="ghost"
-          disabled={pending}
-          onClick={() => {
-            setDetail(null)
-            setEditor(null)
-          }}
-        >
-          Close note
-        </Button>
+        </div>
+        {renderNoteActions()}
       </article>
     )
   }
 
-  function renderCollectionControls() {
+  function renderCollectionPicker() {
+    if (!catalog) return null
+    return (
+      <label className="bb-notebook-picker">
+        <span>Collection</span>
+        <select
+          value={selected}
+          disabled={pending}
+          onChange={(event) => {
+            setSelected(event.target.value)
+            clearNotes()
+            setError('')
+            setNotice('')
+          }}
+        >
+          <CollectionOptions catalog={catalog} />
+        </select>
+      </label>
+    )
+  }
+
+  function renderCollectionManagement() {
     if (!catalog) return null
     return (
       <>
-        <label className="bb-notebook-picker bb-notebook-field">
-          <span>Collection</span>
-          <select
-            value={selected}
-            disabled={pending}
-            onChange={(event) => {
-              setSelected(event.target.value)
-              clearNotes()
-              setError('')
-              setNotice('')
-            }}
-          >
-            <CollectionOptions catalog={catalog} />
-          </select>
-        </label>
-        <p>Manual changes affect BrainBro notes, not Hermes native memory.</p>
-        {!Object.values(catalog.capabilities).some(Boolean) ? (
+        {Object.values(catalog.capabilities).some(Boolean) ? (
+          <p>Manual changes affect BrainBro notes, not Hermes native memory.</p>
+        ) : (
           <p>
             This agent is read only. Enable read-write and check its token to
             manage notes.
           </p>
-        ) : null}
-        {can('create_note') ? (
-          <Button
-            type="button"
-            disabled={pending || !selected}
-            onClick={newNote}
-          >
-            New note
-          </Button>
-        ) : null}
+        )}
         {can('create_collection') ? (
-          <form
-            className="bb-notebook-editor"
-            onSubmit={(event) => {
-              event.preventDefault()
-              if (collectionName.trim() && selected)
-                void mutate('create_collection', {
-                  parent_id: selected,
-                  name: collectionName,
-                  kind: collectionKind,
-                })
-            }}
-          >
-            <h3>New subcollection</h3>
-            <label htmlFor={collectionNameId}>
-              Collection name
-              <Input
-                id={collectionNameId}
-                value={collectionName}
-                onChange={(event) => setCollectionName(event.target.value)}
-                required
-                maxLength={120}
-                disabled={pending}
-              />
-            </label>
-            <label className="bb-notebook-picker">
-              <span>Collection type</span>
-              <select
-                value={collectionKind}
-                onChange={(event) => setCollectionKind(event.target.value)}
-                disabled={pending}
-              >
-                <option value="resource">Resource</option>
-                <option value="project">Project</option>
-                <option value="area">Area</option>
-              </select>
-            </label>
-            <Button
-              type="submit"
-              disabled={pending || !selected || !collectionName.trim()}
+          <details className="bb-notebook-disclosure">
+            <summary>New subcollection</summary>
+            <form
+              className="bb-notebook-editor"
+              onSubmit={(event) => {
+                event.preventDefault()
+                if (collectionName.trim() && selected)
+                  void mutate('create_collection', {
+                    parent_id: selected,
+                    name: collectionName,
+                    kind: collectionKind,
+                  })
+              }}
             >
-              Create collection
-            </Button>
-          </form>
+              <label htmlFor={collectionNameId}>
+                Collection name
+                <Input
+                  id={collectionNameId}
+                  value={collectionName}
+                  onChange={(event) => setCollectionName(event.target.value)}
+                  required
+                  maxLength={120}
+                  disabled={pending}
+                />
+              </label>
+              <label className="bb-notebook-picker">
+                <span>Collection type</span>
+                <select
+                  value={collectionKind}
+                  onChange={(event) => setCollectionKind(event.target.value)}
+                  disabled={pending}
+                >
+                  <option value="resource">Resource</option>
+                  <option value="project">Project</option>
+                  <option value="area">Area</option>
+                </select>
+              </label>
+              <Button
+                type="submit"
+                disabled={pending || !selected || !collectionName.trim()}
+              >
+                Create collection
+              </Button>
+            </form>
+          </details>
         ) : null}
       </>
     )
@@ -636,7 +655,7 @@ export function CollectionBrowser({
             }
           />
         </label>
-        <div className="bb-notebook-diagnostic-actions">
+        <div className="bb-notebook-actions">
           <Button type="submit" disabled={pending || !editor.title.trim()}>
             Save note
           </Button>
@@ -654,102 +673,164 @@ export function CollectionBrowser({
   }
 
   function renderPage() {
-    if (!page) return null
     return (
-      <>
-        <ul className="bb-notebook-notes">
-          {page.items.map((note) => (
-            <li key={note.id} className="bb-notebook-note">
-              <h3>{note.title || 'Untitled note'}</h3>
-              <p className="bb-notebook-excerpt">{note.body}</p>
+      <section className="bb-notebook-state">
+        <div className="bb-notebook-section-heading">
+          <h2>Notes</h2>
+          {page?.items.length ? (
+            <span className="bb-notebook-count">
+              {offset + 1}–{offset + page.items.length} on this page
+            </span>
+          ) : null}
+        </div>
+        {page ? (
+          <>
+            <ul className="bb-notebook-notes">
+              {page.items.map((note) => (
+                <li
+                  key={note.id}
+                  className="bb-notebook-note"
+                  data-selected={detail?.id === note.id}
+                >
+                  <h3>{note.title || 'Untitled note'}</h3>
+                  <p className="bb-notebook-excerpt">{note.body}</p>
+                  <Button
+                    type="button"
+                    size="sm"
+                    variant="ghost"
+                    disabled={pending}
+                    aria-current={detail?.id === note.id ? 'true' : undefined}
+                    aria-controls={
+                      detail?.id === note.id ? inspectorId : undefined
+                    }
+                    onClick={() => void run('detail', { id: note.id })}
+                  >
+                    Read full note
+                  </Button>
+                </li>
+              ))}
+            </ul>
+            {!page.items.length ? <p>No visible notes on this page.</p> : null}
+            <div className="bb-notebook-actions">
               <Button
                 type="button"
-                size="sm"
-                variant="ghost"
-                disabled={pending}
-                onClick={() => void run('detail', { id: note.id })}
+                variant="outline"
+                disabled={pending || offset === 0}
+                onClick={() =>
+                  void run(
+                    'list',
+                    paramsFor({
+                      offset: Math.max(0, offset - 10),
+                      limit: 10,
+                    }),
+                  )
+                }
               >
-                Read full note
+                Previous page
               </Button>
-            </li>
-          ))}
-        </ul>
-        {!page.items.length ? <p>No visible notes on this page.</p> : null}
-        <div className="bb-notebook-diagnostic-actions">
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending || offset === 0}
-            onClick={() =>
-              void run(
-                'list',
-                paramsFor({
-                  offset: Math.max(0, offset - 10),
-                  limit: 10,
-                }),
-              )
-            }
-          >
-            Previous page
-          </Button>
-          <Button
-            type="button"
-            variant="outline"
-            disabled={pending || page.next_offset === null}
-            onClick={() =>
-              void run(
-                'list',
-                paramsFor({ offset: page.next_offset, limit: 10 }),
-              )
-            }
-          >
-            Next page
-          </Button>
-        </div>
-      </>
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending || page.next_offset === null}
+                onClick={() =>
+                  void run(
+                    'list',
+                    paramsFor({ offset: page.next_offset, limit: 10 }),
+                  )
+                }
+              >
+                Next page
+              </Button>
+            </div>
+          </>
+        ) : (
+          <p>
+            Choose Browse collection to see notes from the current collection.
+          </p>
+        )}
+      </section>
     )
   }
 
   return (
-    <section className="bb-notebook-state" aria-label="Browse collection">
-      <h2>Collections and notes</h2>
-      <p>Browse collections or manage notes when the agent allows writes.</p>
-      <div className="bb-notebook-diagnostic-actions">
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={() => void run('collections', {})}
-        >
-          {catalog ? 'Reload collections' : 'Load collections'}
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={() => void run('list', paramsFor({ offset: 0, limit: 10 }))}
-        >
-          Browse collection
-        </Button>
-        <Button
-          type="button"
-          variant="outline"
-          disabled={pending}
-          onClick={() => void run('stats', paramsFor({}))}
-        >
-          Load statistics
-        </Button>
+    <>
+      <section className="bb-notebook-state" aria-label="Collection controls">
+        <div className="bb-notebook-section-heading">
+          <h2>Collection workspace</h2>
+          {can('create_note') ? (
+            <Button
+              type="button"
+              disabled={pending || !selected || !!editor}
+              onClick={newNote}
+            >
+              <Codicon name="add" size={16} />
+              New note
+            </Button>
+          ) : null}
+        </div>
+        {catalog ? null : (
+          <p>
+            Load collections to choose one, or browse the agent’s default
+            collection.
+          </p>
+        )}
+        <div className="bb-notebook-collection-toolbar">
+          {renderCollectionPicker()}
+          <div className="bb-notebook-actions">
+            <Button
+              type="button"
+              variant={catalog ? 'outline' : undefined}
+              disabled={pending}
+              onClick={() => void run('collections', {})}
+            >
+              {catalog ? 'Reload collections' : 'Load collections'}
+            </Button>
+            <Button
+              type="button"
+              variant={catalog ? undefined : 'outline'}
+              disabled={pending}
+              onClick={() =>
+                void run('list', paramsFor({ offset: 0, limit: 10 }))
+              }
+            >
+              Browse collection
+            </Button>
+            <Button
+              type="button"
+              variant="outline"
+              disabled={pending}
+              onClick={() => void run('stats', paramsFor({}))}
+            >
+              Load statistics
+            </Button>
+          </div>
+        </div>
+        {renderCollectionManagement()}
+        {count !== null ? (
+          <p>Organized items on server: {count} (before local suppression)</p>
+        ) : null}
+        {pending ? <p role="status">Loading collection…</p> : null}
+        {error ? <p role="alert">{error}</p> : null}
+        {notice ? <p role="status">{notice}</p> : null}
+      </section>
+      <div
+        className="bb-notebook-collection-layout"
+        data-split={!!(detail || editor)}
+      >
+        {renderPage()}
+        {detail || editor ? (
+          <section
+            id={inspectorId}
+            className="bb-notebook-inspector"
+            tabIndex={-1}
+            ref={inspector}
+            aria-label="Note workspace"
+          >
+            {renderEditor()}
+            {renderDetail()}
+          </section>
+        ) : null}
       </div>
-      {renderCollectionControls()}
-      {count !== null ? (
-        <p>Organized items on server: {count} (before local suppression)</p>
-      ) : null}
-      {pending ? <p role="status">Loading collection…</p> : null}
-      {error ? <p role="alert">{error}</p> : null}
-      {notice ? <p role="status">{notice}</p> : null}
-      {renderEditor()}
-      {renderPage()}
-      {renderDetail()}
-    </section>
+    </>
   )
 }

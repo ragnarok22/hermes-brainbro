@@ -160,14 +160,15 @@ A queued write is only confirmed once it syncs to BrainBro.
 
 | To… | Use… |
 | --- | --- |
-| Find a note | Submit a search across the agent's authorized collections. Use **Show more** to expand an excerpt. |
-| Browse the notebook | Choose **Load collections**, then select a collection to see its notes and statistics. |
-| Edit the notebook | In `read-write` mode with the required permissions, create subcollections and notes, edit Markdown, add notes to collections, or archive notes. |
-| Check the connection or queue | Open **Connection and sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** reads local state; **Inspect pending operations** shows operation metadata only. |
+| Find a note | Open **Search** to search the agent's authorized collections. Use **Show more** to expand an excerpt. |
+| Browse the notebook | Open **Collections** and choose **Load collections** to select a collection. Use **Browse collection** or **Load statistics** to inspect it. |
+| Edit the notebook | In **Collections**, an agent in `read-write` mode with the required permissions can create subcollections and notes, edit Markdown, add notes to collections, or archive notes. |
+| Check the connection or queue | Open **Connection & sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** reads local state; **Inspect pending operations** shows operation metadata only. |
 | Retry a pending write | In read-write mode with a writable token, use **Retry sync** to confirm and attempt one queued operation. |
 
-Search runs through the selected agent, local or remote. Results clear when
-you switch agents, and the token stays on the backend.
+Search runs through the selected agent, local or remote. Results and drafts
+stay in place as you switch sections and clear when you switch agents. The
+token stays on the backend.
 
 <details>
 <summary>Notebook editing, counts, and manual retries</summary>

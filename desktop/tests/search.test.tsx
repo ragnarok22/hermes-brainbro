@@ -5,6 +5,7 @@ import {
   render,
   screen,
   waitFor,
+  within,
 } from '@testing-library/react'
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
 import { App } from '../src/app'
@@ -45,8 +46,46 @@ function search() {
   fireEvent.change(screen.getByRole('searchbox'), {
     target: { value: 'A saved detail' },
   })
-  fireEvent.click(screen.getByRole('button', { name: 'Search' }))
+  fireEvent.click(
+    within(screen.getByRole('form', { name: 'Search saved notes' })).getByRole(
+      'button',
+      { name: 'Search' },
+    ),
+  )
 }
+
+function navigate(name: string) {
+  fireEvent.click(
+    within(
+      screen.getByRole('navigation', { name: 'BrainBro sections' }),
+    ).getByRole('button', { name }),
+  )
+}
+
+test('shows one workspace at a time and retains a search when returning to it', async () => {
+  host.requestProfile.mockResolvedValue({
+    success: true,
+    items: [{ id: 'note', title: 'Saved fact', body: 'Private excerpt' }],
+  })
+  render(<App />)
+  await choose('This device')
+  expect(screen.getAllByRole('main')).toHaveLength(1)
+  expect(screen.queryByRole('button', { name: 'Browse collection' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull()
+  search()
+  await screen.findByRole('heading', { name: 'Saved fact' })
+
+  navigate('Collections')
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Browse collection' })).toBeTruthy()
+  expect(screen.queryByRole('button', { name: 'Test connection' })).toBeNull()
+  navigate('Connection & sync')
+  expect(screen.queryByRole('button', { name: 'Browse collection' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Test connection' })).toBeTruthy()
+  navigate('Search')
+  expect(screen.getByRole('heading', { name: 'Saved fact' })).toBeTruthy()
+  expect(host.requestProfile).toHaveBeenCalledOnce()
+})
 
 test('uses the registered route and clears private results on agent change', async () => {
   host.requestProfile.mockResolvedValue({
@@ -109,10 +148,12 @@ test('revalidates the selected agent and clears private notes when the gateway c
   gatewayActivationEpoch.mockReturnValue(1)
   rerender(<App />)
   expect(screen.queryByText('Private excerpt')).toBeNull()
+  navigate('Connection & sync')
   expect(
     await screen.findByRole('button', { name: 'Test connection' }),
   ).toBeTruthy()
   expect(host.requestProfile).toHaveBeenCalledOnce()
+  navigate('Search')
 
   host.profileRoutes.mockResolvedValue([second])
   gatewayActivationEpoch.mockReturnValue(2)
@@ -211,6 +252,10 @@ test('connection settings report queue status and only retry on explicit confirm
     })
 
   render(<App view="connection" />)
+  expect(
+    screen.queryByRole('navigation', { name: 'BrainBro sections' }),
+  ).toBeNull()
+  expect(screen.queryByRole('searchbox')).toBeNull()
   await choose('Work server · Remote')
   fireEvent.click(screen.getByRole('button', { name: 'Refresh queue' }))
   expect(
@@ -258,6 +303,7 @@ test('browses pages and opens a scoped full note only on explicit request', asyn
   const openNote = vi.fn().mockResolvedValue(true)
   render(<App openNote={openNote} />)
   await choose('This device')
+  navigate('Collections')
   expect(host.requestProfile).not.toHaveBeenCalled()
   fireEvent.click(screen.getByRole('button', { name: 'Browse collection' }))
   await screen.findByText('Excerpt')
@@ -285,6 +331,7 @@ test('clears collection loading when a request fails after a gateway change', as
   })
   render(<App />)
   await choose('This device')
+  navigate('Collections')
 
   const browse = screen.getByRole<HTMLButtonElement>('button', {
     name: 'Browse collection',
@@ -370,6 +417,7 @@ test('discovers authorized collections and creates a note in the selected destin
     .mockResolvedValueOnce(catalog)
   render(<App />)
   await choose('This device')
+  navigate('Collections')
   fireEvent.click(screen.getByRole('button', { name: 'Load collections' }))
   const selector = await screen.findByLabelText('Collection')
   expect((selector as HTMLSelectElement).value).toBe('one')
@@ -381,6 +429,12 @@ test('discovers authorized collections and creates a note in the selected destin
   fireEvent.change(screen.getByLabelText('Note body (Markdown)'), {
     target: { value: '**Hello**' },
   })
+  navigate('Search')
+  expect(screen.queryByRole('textbox', { name: 'Note title' })).toBeNull()
+  navigate('Collections')
+  expect(screen.getByLabelText<HTMLInputElement>('Note title').value).toBe(
+    'Manual note',
+  )
   fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
   await screen.findByText('Changes saved.')
   expect(host.requestProfile).toHaveBeenCalledWith(
@@ -443,6 +497,7 @@ test('loads a note for editing with its version and requires confirmation before
     .mockResolvedValueOnce(catalog)
   render(<App />)
   await choose('This device')
+  navigate('Collections')
   fireEvent.click(screen.getByRole('button', { name: 'Load collections' }))
   await screen.findByLabelText('Collection')
   fireEvent.click(screen.getByRole('button', { name: 'Browse collection' }))
