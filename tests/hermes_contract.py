@@ -195,7 +195,9 @@ def verify_profiles(home: Path, requests: list, writable: set, attempts: list) -
                 inject_tools(agent)
                 expected_tools = {"brainbro_status", "brainbro_search"}
                 if profile == "beta":
-                    expected_tools.update(("brainbro_remember", "brainbro_update", "brainbro_forget"))
+                    expected_tools.update(
+                        ("brainbro_remember", "brainbro_update", "brainbro_forget")
+                    )
                     assert manager.has_tool("brainbro_remember")
                     assert manager.has_tool("brainbro_update")
                     assert manager.has_tool("brainbro_forget")

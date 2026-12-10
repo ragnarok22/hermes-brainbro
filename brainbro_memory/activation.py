@@ -157,13 +157,16 @@ def main():
             result = restore_native(args.home)
         else:
             result = activate_primary(
-                args.home, confirmed_live_session=args.confirm_live_session,
+                args.home,
+                confirmed_live_session=args.confirm_live_session,
                 retain_local=args.retain_local,
             )
     except ActivationError as error:
         parser.exit(1, f"Activation refused: {error}\n")
     except (BrainBroError, ValueError, OSError):
-        parser.exit(1, "Activation refused. Check the profile, local state and BrainBro connection.\n")
+        parser.exit(
+            1, "Activation refused. Check the profile, local state and BrainBro connection.\n"
+        )
     print(json.dumps(result))
 
 

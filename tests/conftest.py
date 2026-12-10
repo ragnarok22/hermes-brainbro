@@ -37,8 +37,10 @@ def hermes(tmp_path):
         serves_routed_profile=Mock(return_value=False),
     )
     builtin = types.ModuleType("tools.memory_tool")
-    builtin.get_builtin_memory_store_flags = Mock(return_value=(True, True))
-    builtin.ENTRY_DELIMITER = "\n§\n"
+    builtin.__dict__.update(
+        get_builtin_memory_store_flags=Mock(return_value=(True, True)),
+        ENTRY_DELIMITER="\n§\n",
+    )
     constants = types.ModuleType("hermes_constants")
     constants.__dict__.update(
         get_hermes_home=Mock(return_value=str(tmp_path)),

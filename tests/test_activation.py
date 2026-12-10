@@ -19,10 +19,12 @@ def activation(hermes, monkeypatch):
         assert merge_existing
         effective["memory"].update(update["memory"])
 
-    config.load_config_readonly = Mock(return_value=effective)
-    config.save_config = Mock(side_effect=save_config)
+    config.__dict__.update(
+        load_config_readonly=Mock(return_value=effective),
+        save_config=Mock(side_effect=save_config),
+    )
     backend = ModuleType("hermes_cli.config_backend")
-    backend.CONFIG_MUTATION_LOCK = nullcontext()
+    backend.__dict__["CONFIG_MUTATION_LOCK"] = nullcontext()
     monkeypatch.setitem(sys.modules, "hermes_cli.config", config)
     monkeypatch.setitem(sys.modules, "hermes_cli.config_backend", backend)
     hermes.builtin.get_builtin_memory_store_flags.side_effect = lambda cfg: (
@@ -152,8 +154,6 @@ def test_activation_cli_reports_safe_result(hermes, activation, monkeypatch, cap
     )
     module.main()
     assert json.loads(capsys.readouterr().out)["native_memory_enabled"] is False
-    monkeypatch.setattr(
-        sys, "argv", ["activation", "--home", str(hermes.home), "--restore-native"]
-    )
+    monkeypatch.setattr(sys, "argv", ["activation", "--home", str(hermes.home), "--restore-native"])
     module.main()
     assert json.loads(capsys.readouterr().out)["native_memory_enabled"] is True

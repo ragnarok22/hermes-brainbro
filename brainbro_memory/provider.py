@@ -272,7 +272,9 @@ class BrainBroMemoryProvider(MemoryProvider):
 
     def _write(self, session, tool_name, args):
         if not session.writable:
-            return json.dumps({"error": "BrainBro writes require read-write mode and a primary agent."})
+            return json.dumps(
+                {"error": "BrainBro writes require read-write mode and a primary agent."}
+            )
         text = args.get("text")
         if not isinstance(text, str) or not 1 <= len(text.strip()) <= 4000:
             return json.dumps({"error": "Memory must contain 1–4000 characters."})
@@ -282,7 +284,9 @@ class BrainBroMemoryProvider(MemoryProvider):
             case "brainbro_update":
                 previous = args.get("previous_text")
                 if not isinstance(previous, str) or not 1 <= len(previous.strip()) <= 4000:
-                    return json.dumps({"error": "Supply the exact previous memory (1–4000 characters)."})
+                    return json.dumps(
+                        {"error": "Supply the exact previous memory (1–4000 characters)."}
+                    )
                 return json.dumps(session.store.replace("memory", previous, text, explicit=True))
             case "brainbro_forget":
                 result = session.store.forget("memory", text, explicit=True)
@@ -307,7 +311,9 @@ class BrainBroMemoryProvider(MemoryProvider):
         except BrainBroError:
             logger.warning("BrainBro tool failed.")
             return json.dumps(
-                {"error": "BrainBro request failed; check connectivity, managed memory and permissions."}
+                {
+                    "error": "BrainBro request failed; check connectivity, managed memory and permissions."
+                }
             )
 
     def on_memory_write(self, action, target, content, metadata=None):

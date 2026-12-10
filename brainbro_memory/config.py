@@ -25,7 +25,7 @@ class Settings:
         token = (read("BRAINBRO_API_TOKEN") or "").strip()
         collection = (read("BRAINBRO_DEFAULT_COLLECTION_ID") or "").strip()
         if not url or not token:
-            raise SettingsError("Configure BRAINBRO_MCP_URL and BRAINBRO_API_TOKEN.")
+            raise SettingsError("Configure BRAINBRO_MCP_URL and BRAINBRO_API_TOKEN in the profile's .env.")
         try:
             parsed = urlsplit(url)
             _ = parsed.port  # Validate an explicit port before the client uses it.
