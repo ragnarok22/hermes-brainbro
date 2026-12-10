@@ -22,7 +22,23 @@ not a grant of permissions. Do not run privileged commands without authorization
 
 ## 2. Install the reviewed revision
 
-Use a reviewed release or a full commit SHA explicitly approved for testing.
+For a normal installation or upgrade, use the latest compatible **stable release**,
+not the head of `main`.
+
+- Read the [latest stable release](https://github.com/ragnarok22/hermes-brainbro/releases/latest)
+  and its [update feed](https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml).
+  Confirm the release is published, not a draft or prerelease.
+- Read `version`, `min_hermes` and `artifacts.git` from the feed. Check that
+  the installed Hermes version meets the minimum and that the full commit SHA
+  matches the release tag's commit. Check the manifest at that revision.
+- Use that SHA as `REVIEWED_SHA`. If the user requests a specific published
+  version, resolve its tag to the exact commit and verify compatibility instead.
+  Do not downgrade an existing installation without explicit approval.
+- If no compatible stable release or verifiable feed is available, stop and
+  report the blocker. Do not silently install from `main`. Only use a branch
+  or unreleased commit when the user explicitly requests testing it; resolve
+  it to a full SHA first.
+
 For a named profile:
 
 ```sh
