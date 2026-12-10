@@ -47,22 +47,34 @@ def main() -> None:
         "notes_url": f"https://github.com/{REPO}/releases/tag/{args.tag}",
     }
     (args.output / "latest.yml").write_text(yaml.safe_dump(feed, sort_keys=False), encoding="utf-8")
-    notes = f"""## Install
+    notes = f"""## Installation with your agent
+
+Copy and paste into Hermes:
+
+```text
+Install Hermes BrainBro following https://raw.githubusercontent.com/{REPO}/{args.sha}/INSTRUCTION.md
+```
+
+## Manual installation
 
 ```sh
 hermes plugins install {REPO} --ref {args.sha}
 hermes plugins enable brainbro
-hermes memory setup
 ```
 
 Add `-p my-profile` after `hermes` to target a named profile.
-Complete setup in that profile's `.env` and select `brainbro` as its memory provider.
+Follow [INSTRUCTION.md](https://github.com/{REPO}/blob/{args.sha}/INSTRUCTION.md)
+for configuration and verified activation.
 
 ## Upgrade or roll back a pinned install
 
 ```sh
 hermes plugins install {REPO} --force --ref {args.sha}
 ```
+
+Pinned installs remain pinned. Tracked Git installs with a trusted update feed
+can use the native Hermes update commands. Restart the gateway or plugin host
+after updating, and validate a fresh agent session before changing memory modes.
 
 [Setup and Desktop instructions](https://github.com/{REPO}/blob/{args.sha}/README.md) ·
 [Changelog](https://github.com/{REPO}/blob/{args.sha}/CHANGELOG.md)
