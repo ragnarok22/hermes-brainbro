@@ -16,9 +16,16 @@ This is an initial integration, not an independent LLM-based conversation extrac
 
 ## Install
 
-**Agent-led installation:** ask your Hermes agent to follow [INSTRUCTION.md](INSTRUCTION.md).
-It covers installation, secure configuration, gateway reload, live verification,
-existing-memory review, primary-memory activation and rollback.
+### Install with your agent
+
+Copy and paste this prompt into your Hermes agent:
+
+```text
+Install and configure Hermes BrainBro as your primary memory, keeping USER.md local.
+Follow https://raw.githubusercontent.com/ragnarok22/hermes-brainbro/main/INSTRUCTION.md and verify the setup.
+```
+
+### Manual installation
 
 Requires **Hermes Agent 0.23.6 or newer**. CI tests both **0.23.6** and **1.0.0**.
 For the CLI, use the full commit SHA of the
