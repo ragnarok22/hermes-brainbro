@@ -2,6 +2,11 @@
 
 ## Unreleased
 
+- Support BrainBro as primary agent memory, keeping USER.md local and preserving
+  hybrid mode. Add direct managed memory updates and a verified cutover utility.
+- Add agent-led installation instructions, gateway reload checks and safe
+  configuration diagnostics. Keep existing native files and pending state.
+
 - Add a Desktop collection selector, subcollection creation and explicit note
   creation, version-aware editing, organization and confirmed archival.
 - Keep manual notebook operations separate from automatic memory synchronization.

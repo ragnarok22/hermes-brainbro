@@ -266,6 +266,8 @@ class MemoryStore:
             return {"kind": "absent"}
         if action == "replace" and existing_id and item_id != existing_id:
             raise conflict()
+        if not item_id and payload.get("require_existing"):
+            raise conflict()
         if not item_id:
             return {"kind": "capture"}
         item = self._get_managed(item_id, scope)
@@ -306,7 +308,9 @@ class MemoryStore:
         )
 
     def _send(self, operation, payload):
-        if self.outbox.migration_required():
+        # Do not transmit old USER.md operations after the local-only policy
+        # changes. Keep their queue records for explicit reconciliation.
+        if self.outbox.migration_required() or payload.get("target") == "user":
             raise reconciliation()
         scope, writable = self.api.verify(for_write=True)
         if not writable:
@@ -414,6 +418,10 @@ class MemoryStore:
             previous = checked_text(previous)
             payload["previous"] = previous
             hide = fact_key(target, previous)
+            if explicit:
+                if previous == text or not self.outbox.mapped(hide):
+                    raise BrainBroError("An update requires an existing, different managed fact.")
+                payload["require_existing"] = True
         if not self.writable and hide is None:
             return {"queued": False, "synced": False}
         payload["hide"] = hide
@@ -431,8 +439,8 @@ class MemoryStore:
     def remember(self, target, text, *, explicit=False):
         return self._queue("add", target, text, explicit=explicit)
 
-    def replace(self, target, previous, text):
-        return self._queue("replace", target, text, previous)
+    def replace(self, target, previous, text, *, explicit=False):
+        return self._queue("replace", target, text, previous, explicit=explicit)
 
     def forget(self, target, text, *, explicit=False):
         return self._queue("remove", target, text, explicit=explicit)

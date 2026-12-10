@@ -712,3 +712,37 @@ def test_discovery_requires_scoped_nonempty_collections(pair):
     with pytest.raises(BrainBroError) as error:
         store.api.discover_default()
     assert error.value.code == ErrorCode.UNSCOPED_CREDENTIAL
+
+
+def test_explicit_update_requires_managed_fact_and_keeps_uuid(pair):
+    client, store = pair
+    with pytest.raises(BrainBroError):
+        store.replace("memory", "Missing fact", "New fact", explicit=True)
+    assert store.outbox.pending() == 0
+    item_id = save(store)
+    with pytest.raises(BrainBroError):
+        store.replace("memory", "Uses uv", "Uses uv", explicit=True)
+    result = store.replace("memory", "Uses uv", "Uses Ruff", explicit=True)
+    assert result["synced"]
+    assert store.outbox.mapped(fact_key("memory", "Uses Ruff")) == item_id
+    assert client.notes[item_id]["body"] == "Uses Ruff"
+
+
+def test_explicit_update_stays_queued_offline(pair):
+    client, store = pair
+    item_id = save(store)
+    client.fail = "list_collections"
+    result = store.replace("memory", "Uses uv", "Uses Ruff", explicit=True)
+    assert result["queued"] and not result["synced"]
+    client.fail = None
+    assert store.replay()
+    assert store.outbox.mapped(fact_key("memory", "Uses Ruff")) == item_id
+
+
+def test_legacy_user_writes_are_not_replayed(pair):
+    client, store = pair
+    store.remember("user", "Previously queued private user profile")
+    assert not store.replay()
+    assert store.outbox.pending() == 1
+    error_code(store, ErrorCode.RECONCILIATION_REQUIRED)
+    assert not any(name == "capture" for name, _ in client.calls)

@@ -5,6 +5,10 @@ from urllib.parse import urlsplit
 from uuid import UUID
 
 
+class SettingsError(ValueError):
+    """A safe configuration validation message, without credential values."""
+
+
 @dataclass(frozen=True)
 class Settings:
     url: str
@@ -21,12 +25,14 @@ class Settings:
         token = (read("BRAINBRO_API_TOKEN") or "").strip()
         collection = (read("BRAINBRO_DEFAULT_COLLECTION_ID") or "").strip()
         if not url or not token:
-            raise ValueError("Configure BRAINBRO_MCP_URL and BRAINBRO_API_TOKEN.")
+            raise SettingsError(
+                "Configure BRAINBRO_MCP_URL and BRAINBRO_API_TOKEN in the profile's .env."
+            )
         try:
             parsed = urlsplit(url)
             _ = parsed.port  # Validate an explicit port before the client uses it.
         except ValueError:
-            raise ValueError("Invalid BrainBro MCP endpoint.") from None
+            raise SettingsError("Invalid BrainBro MCP endpoint.") from None
         loopback = parsed.hostname in {"localhost", "127.0.0.1", "::1"}
         if (
             not parsed.hostname
@@ -37,16 +43,16 @@ class Settings:
             or not parsed.path
             or (parsed.scheme != "https" and not (parsed.scheme == "http" and loopback))
         ):
-            raise ValueError("Use an HTTPS MCP endpoint (HTTP is allowed only on loopback).")
+            raise SettingsError("Use an HTTPS MCP endpoint (HTTP is allowed only on loopback).")
         if any(ord(char) < 33 or ord(char) > 126 for char in token):
-            raise ValueError("Invalid BrainBro token.")
+            raise SettingsError("Invalid BrainBro token.")
         try:
             timeout = float(read("BRAINBRO_TIMEOUT") or "3")
             limit = int(read("BRAINBRO_RECALL_LIMIT") or "5")
             if not 0.25 <= timeout <= 15 or not 1 <= limit <= 10:
                 raise ValueError
         except ValueError:
-            raise ValueError(
+            raise SettingsError(
                 "Timeout must be 0.25–15 seconds; recall limit must be a whole number from 1 to 10."
             ) from None
         try:
@@ -54,14 +60,14 @@ class Settings:
             if not 0 <= min_score <= 1:
                 raise ValueError
         except ValueError:
-            raise ValueError("Minimum relevance score must be between 0 and 1.") from None
+            raise SettingsError("Minimum relevance score must be between 0 and 1.") from None
         mode = (read("BRAINBRO_MODE") or "recall-only").strip()
         if mode not in {"recall-only", "read-write"}:
-            raise ValueError("Invalid BrainBro mode.")
+            raise SettingsError("Invalid BrainBro mode.")
         try:
             collection_id = str(UUID(collection)) if collection else ""
         except ValueError:
-            raise ValueError("Invalid BrainBro collection UUID.") from None
+            raise SettingsError("Invalid BrainBro collection UUID.") from None
         return cls(url, token, collection_id, timeout, limit, mode, min_score)
 
 

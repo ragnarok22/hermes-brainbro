@@ -195,14 +195,19 @@ def verify_profiles(home: Path, requests: list, writable: set, attempts: list) -
                 inject_tools(agent)
                 expected_tools = {"brainbro_status", "brainbro_search"}
                 if profile == "beta":
-                    expected_tools.update(("brainbro_remember", "brainbro_forget"))
+                    expected_tools.update(
+                        ("brainbro_remember", "brainbro_update", "brainbro_forget")
+                    )
                     assert manager.has_tool("brainbro_remember")
+                    assert manager.has_tool("brainbro_update")
                     assert manager.has_tool("brainbro_forget")
                 assert {tool["function"]["name"] for tool in agent.tools} == expected_tools
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
                 assert provider.recall_status().count == 1
                 providers[profile] = provider
                 verify_desktop_sync(profile, provider, lookup_rpc, requests, writable, attempts)
+                if profile == "beta":
+                    verify_primary_memory(profile_home, provider)
         assert {call[:2] for call in requests} == {
             ("/alpha", "Bearer fake-alpha"),
             ("/beta", "Bearer fake-beta"),
@@ -255,6 +260,8 @@ def verify_desktop_sync(profile, provider, lookup, requests, writable, attempts)
         assert len(requests) == before
         return
 
+    provider.on_memory_write("add", "user", "Local user profile fixture")
+    assert desktop("sync_status")["sync"]["pending"] == 0
     provider.on_memory_write("add", "memory", "Queued fixture")
     assert desktop("sync_status")["sync"]["pending"] == 1
     assert len(requests) == before
@@ -271,6 +278,27 @@ def verify_desktop_sync(profile, provider, lookup, requests, writable, attempts)
     assert result["success"] and result["applied"]
     assert result["sync"]["pending"] == 0 and result["sync"]["last_sync_error"] is None
     assert len(attempts) == 2 and attempts[0] == attempts[1]
+
+
+def verify_primary_memory(profile_home, provider):
+    package = type(provider).__module__.rsplit(".", 1)[0]
+    activation = import_module(f"{package}.activation")
+    flags = import_module("tools.memory_tool").get_builtin_memory_store_flags
+    assert flags() == (True, True)
+    result = activation.activate_primary(str(profile_home), confirmed_live_session=True)
+    assert result["native_memory_enabled"] is False
+    assert flags() == (False, True)
+    # A newly initialized provider must observe the actual host flags.
+    fresh = type(provider)()
+    fresh.initialize("primary-memory", agent_context="primary", hermes_home=str(profile_home))
+    assert "primary store" in fresh.system_prompt_block()
+    status = json.loads(fresh.handle_tool_call("brainbro_status", {}))
+    assert status["primary_memory_supported"] and status["memory_write_backend"] == "brainbro"
+    assert status["native_user_profile_enabled"] and not status["native_memory_enabled"]
+    assert status["ready"] and status["pending"] == 0
+    fresh.shutdown()
+    activation.restore_native(str(profile_home))
+    assert flags() == (True, True)
 
 
 def verify_native_config(home: Path, endpoint: str) -> None:
