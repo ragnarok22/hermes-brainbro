@@ -67,19 +67,27 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
     except DesktopError as error:
         return _failed(error)
     except BrainBroError as error:
-        if error.code in (ErrorCode.RECALL_BLOCKED, ErrorCode.RECONCILIATION_REQUIRED):
+        return _search_failure(error)
+
+
+def _search_failure(error):
+    match error.code:
+        case ErrorCode.RECALL_BLOCKED | ErrorCode.RECONCILIATION_REQUIRED:
             return _failed(
                 DesktopError("recall_blocked", "Memory requires administrator reconciliation.")
             )
-        if error.code in (
-            ErrorCode.UNSCOPED_CREDENTIAL,
-            ErrorCode.COLLECTION_MISMATCH,
-            ErrorCode.UNSUPPORTED_FEATURE,
+        case (
+            ErrorCode.UNSCOPED_CREDENTIAL
+            | ErrorCode.COLLECTION_MISMATCH
+            | ErrorCode.UNSUPPORTED_FEATURE
         ):
             return _failed(DesktopError(error.code.value, "Check BrainBro collection access."))
-        return _failed(
-            DesktopError("search_failed", "BrainBro search failed. Check the connection and token.")
-        )
+        case _:
+            return _failed(
+                DesktopError(
+                    "search_failed", "BrainBro search failed. Check the connection and token."
+                )
+            )
 
 
 def status_rpc(params: dict, *, session_id: str | None = None) -> dict:
@@ -152,26 +160,36 @@ def _page(params):
     return {"offset": offset, "limit": limit}
 
 
+def _selected_collection(params):
+    selected = params.get("collection_id")
+    return checked_id(selected) if selected is not None else None
+
+
+def _note_id(params):
+    try:
+        return str(UUID(params.get("id")))
+    except (TypeError, ValueError, AttributeError):
+        raise DesktopError("invalid_arguments", "Choose a valid note ID.") from None
+
+
+def _read_operation(store, params, operation):
+    match operation:
+        case "queue_page":
+            return store.queue_page(**_page(params))
+        case "list":
+            return store.browse(**_page(params), collection_id=_selected_collection(params))
+        case "detail":
+            return store.detail(_note_id(params))
+        case "stats":
+            return store.stats(_selected_collection(params))
+        case _:
+            raise DesktopError("invalid_arguments", "Unknown notebook read operation.")
+
+
 def _read_rpc(params, operation):
     try:
         home, store = _profile_store(params.get("profile"), primary=False)
-        if operation == "queue_page":
-            result = store.queue_page(**_page(params))
-        elif operation == "list":
-            selected = params.get("collection_id")
-            result = store.browse(
-                **_page(params),
-                collection_id=checked_id(selected) if selected is not None else None,
-            )
-        elif operation == "detail":
-            try:
-                note_id = str(UUID(params.get("id")))
-            except (TypeError, ValueError, AttributeError):
-                raise DesktopError("invalid_arguments", "Choose a valid note ID.") from None
-            result = store.detail(note_id)
-        else:
-            selected = params.get("collection_id")
-            result = store.stats(checked_id(selected) if selected is not None else None)
+        result = _read_operation(store, params, operation)
         # Refuse results if an administrator changed the profile during the request.
         _assert_current(home, store)
         return {"success": True, **result}

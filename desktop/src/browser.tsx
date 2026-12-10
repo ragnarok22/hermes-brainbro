@@ -42,6 +42,8 @@ type Result =
   | { success: true; remote_organized_items: number }
   | Catalog
   | { success: false; code: string }
+type ReadMethod = 'list' | 'detail' | 'stats' | 'collections'
+type ReadSuccess = Extract<Result, { success: true }>
 type MutationResult =
   | { success: true; id: string }
   | { success: false; code: string }
@@ -100,6 +102,17 @@ function CollectionOptions({ catalog }: { catalog: Catalog }) {
       ))}
     </>
   )
+}
+
+function readFailure(code: string) {
+  switch (code) {
+    case 'unsupported_feature':
+      return 'This BrainBro server does not yet support collection browsing.'
+    case 'recall_blocked':
+      return 'Recall is blocked. Ask the agent administrator to reconcile memory.'
+    default:
+      return failure(code)
+  }
 }
 
 function failure(code: string) {
@@ -179,57 +192,93 @@ export function CollectionBrowser({
     )
   }
 
-  async function run(
-    method: 'list' | 'detail' | 'stats' | 'collections',
+  function prepareRead(method: ReadMethod) {
+    switch (method) {
+      case 'collections':
+        setCatalog(null)
+        clearNotes()
+        return
+      case 'list':
+        setPage(null)
+        setDetail(null)
+        setEditor(null)
+        return
+      case 'detail':
+        setDetail(null)
+        setEditor(null)
+        setOrganizeTo('')
+        return
+      case 'stats':
+        setCount(null)
+    }
+  }
+
+  function applyReadResult(
+    method: ReadMethod,
+    result: ReadSuccess,
     params: Record<string, unknown>,
   ) {
+    switch (method) {
+      case 'collections':
+        if (!('capabilities' in result)) return
+        acceptCatalog(result)
+        return
+      case 'list':
+        if (!('items' in result)) return
+        setPage(result)
+        setOffset(Number(params.offset ?? 0))
+        return
+      case 'stats':
+        if (!('remote_organized_items' in result)) return
+        setCount(result.remote_organized_items)
+        return
+      case 'detail':
+        if (!('body' in result)) return
+        setDetail(result)
+    }
+  }
+
+  async function run(method: ReadMethod, params: Record<string, unknown>) {
     if (busy.current || !current()) return
     busy.current = true
     setPending(true)
     setError('')
     setNotice('')
-    if (method === 'collections') {
-      setCatalog(null)
-      clearNotes()
-    }
-    if (method === 'list') {
-      setPage(null)
-      setDetail(null)
-      setEditor(null)
-    }
-    if (method === 'detail') {
-      setDetail(null)
-      setEditor(null)
-      setOrganizeTo('')
-    }
-    if (method === 'stats') setCount(null)
+    prepareRead(method)
     try {
       const result = await requestAgent<Result>(route, method, params, current)
       if (!result || !current()) return
       if (!result.success) {
-        setError(
-          result.code === 'unsupported_feature'
-            ? 'This BrainBro server does not yet support collection browsing.'
-            : result.code === 'recall_blocked'
-              ? 'Recall is blocked. Ask the agent administrator to reconcile memory.'
-              : failure(result.code),
-        )
-      } else if ('collections' in result && 'capabilities' in result) {
-        acceptCatalog(result)
-      } else if ('items' in result) {
-        setPage(result)
-        setOffset(Number(params.offset ?? 0))
-      } else if ('remote_organized_items' in result) {
-        setCount(result.remote_organized_items)
-      } else if ('body' in result) {
-        setDetail(result)
+        setError(readFailure(result.code))
+        return
       }
+      applyReadResult(method, result, params)
     } catch {
       if (current())
         setError('Collection browsing is unavailable on this agent.')
     } finally {
       busy.current = false
       if (active.current) setPending(false)
+    }
+  }
+
+  async function refreshCatalogAfterWrite() {
+    // A refresh failure must not turn an acknowledged write into a failure.
+    try {
+      const next = await requestAgent<Catalog | { success: false }>(
+        route,
+        'collections',
+        {},
+        current,
+      )
+      if (!current()) return
+      if (!next?.success) {
+        setCatalog(null)
+        return
+      }
+      acceptCatalog(next)
+    } catch {
+      if (current()) setCatalog(null)
     }
   }
 
@@ -254,21 +303,7 @@ export function CollectionBrowser({
       clearNotes()
       setCollectionName('')
       setNotice(action === 'archive_note' ? 'Note archived.' : 'Changes saved.')
-      // A refresh failure must not turn an acknowledged write into a failure.
-      try {
-        const next = await requestAgent<Catalog | { success: false }>(
-          route,
-          'collections',
-          {},
-          current,
-        )
-        if (current()) {
-          if (next?.success) acceptCatalog(next)
-          else setCatalog(null)
-        }
-      } catch {
-        if (current()) setCatalog(null)
-      }
+      await refreshCatalogAfterWrite()
       return true
     } catch {
       if (current())
@@ -307,33 +342,42 @@ export function CollectionBrowser({
     })
   }
 
+  function saveNewNote(draft: Editor) {
+    if (!draft.body.trim() || !draft.destination) return
+    const now = Date.now()
+    if (now < draft.started || now - draft.started >= 23 * 60 * 60 * 1000) {
+      setError(
+        'The capture retry window expired. Check BrainBro before creating a new draft.',
+      )
+      return
+    }
+    void mutate('create_note', {
+      title: draft.title,
+      body: draft.body,
+      collection_id: draft.destination,
+      operation_id: draft.operationId,
+    })
+  }
+
+  function saveExistingNote(draft: Editor) {
+    if (!detail?.version || !detail.editable) return
+    void mutate('edit_note', {
+      id: detail.id,
+      version: detail.version,
+      title: draft.title,
+      body: draft.body,
+    })
+  }
+
   function saveNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
     if (!editor?.title.trim()) return
-    if (editor.type === 'new') {
-      if (!editor.body.trim() || !editor.destination) return
-      if (
-        Date.now() < editor.started ||
-        Date.now() - editor.started >= 23 * 60 * 60 * 1000
-      ) {
-        setError(
-          'The capture retry window expired. Check BrainBro before creating a new draft.',
-        )
+    switch (editor.type) {
+      case 'new':
+        saveNewNote(editor)
         return
-      }
-      void mutate('create_note', {
-        title: editor.title,
-        body: editor.body,
-        collection_id: editor.destination,
-        operation_id: editor.operationId,
-      })
-    } else if (detail?.version && detail.editable) {
-      void mutate('edit_note', {
-        id: detail.id,
-        version: detail.version,
-        title: editor.title,
-        body: editor.body,
-      })
+      case 'edit':
+        saveExistingNote(editor)
     }
   }
 
@@ -350,6 +394,320 @@ export function CollectionBrowser({
     } catch {
       if (current()) setError('Could not open the note.')
     }
+  }
+
+  function renderNoteActions() {
+    if (!detail?.editable || !detail.version || !catalog) return null
+    return (
+      <>
+        {can('edit_note') ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending || !!editor}
+            onClick={editNote}
+          >
+            Edit note
+          </Button>
+        ) : null}
+        {can('organize_note') ? (
+          <div className="bb-notebook-editor">
+            <label className="bb-notebook-picker">
+              <span>Add to collection</span>
+              <select
+                value={organizeTo}
+                disabled={pending}
+                onChange={(event) => setOrganizeTo(event.target.value)}
+              >
+                <option value="">Choose collection</option>
+                {catalog.collections
+                  .filter((item) => !detail.collections.includes(item.id))
+                  .map((item) => (
+                    <option key={item.id} value={item.id}>
+                      {collectionLabel(item, catalog.collections)}
+                    </option>
+                  ))}
+              </select>
+            </label>
+            <Button
+              type="button"
+              disabled={pending || !organizeTo}
+              onClick={() =>
+                void mutate('organize_note', {
+                  id: detail.id,
+                  version: detail.version,
+                  collection_id: organizeTo,
+                })
+              }
+            >
+              Add to collection
+            </Button>
+          </div>
+        ) : null}
+        {can('archive_note') ? (
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending}
+            onClick={() => setArchiveOpen(true)}
+          >
+            Archive note
+          </Button>
+        ) : null}
+        {archiveOpen ? (
+          <ConfirmDialog
+            open={archiveOpen}
+            title="Archive this note?"
+            description="The note will leave its collections. This does not delete Hermes native memory."
+            confirmLabel="Archive"
+            onClose={() => setArchiveOpen(false)}
+            onConfirm={async () => {
+              await mutate('archive_note', {
+                id: detail.id,
+                version: detail.version,
+                confirm: true,
+              })
+              setArchiveOpen(false)
+            }}
+          />
+        ) : null}
+      </>
+    )
+  }
+
+  function renderDetail() {
+    if (!detail) return null
+    return (
+      <article className="bb-notebook-note" aria-label="Note detail">
+        <h3>{detail.title || 'Untitled note'}</h3>
+        <p className="bb-notebook-excerpt">{detail.body}</p>
+        {detail.truncated ? (
+          <p>
+            Note exceeds the display limit. Open BrainBro for the full text.
+          </p>
+        ) : null}
+        {renderNoteActions()}
+        {openNote ? (
+          <Button type="button" variant="outline" onClick={() => void open()}>
+            Open in BrainBro
+          </Button>
+        ) : null}
+        <Button
+          type="button"
+          variant="ghost"
+          disabled={pending}
+          onClick={() => {
+            setDetail(null)
+            setEditor(null)
+          }}
+        >
+          Close note
+        </Button>
+      </article>
+    )
+  }
+
+  function renderCollectionControls() {
+    if (!catalog) return null
+    return (
+      <>
+        <label className="bb-notebook-picker bb-notebook-field">
+          <span>Collection</span>
+          <select
+            value={selected}
+            disabled={pending}
+            onChange={(event) => {
+              setSelected(event.target.value)
+              clearNotes()
+              setError('')
+              setNotice('')
+            }}
+          >
+            <CollectionOptions catalog={catalog} />
+          </select>
+        </label>
+        <p>Manual changes affect BrainBro notes, not Hermes native memory.</p>
+        {!Object.values(catalog.capabilities).some(Boolean) ? (
+          <p>
+            This agent is read only. Enable read-write and check its token to
+            manage notes.
+          </p>
+        ) : null}
+        {can('create_note') ? (
+          <Button
+            type="button"
+            disabled={pending || !selected}
+            onClick={newNote}
+          >
+            New note
+          </Button>
+        ) : null}
+        {can('create_collection') ? (
+          <form
+            className="bb-notebook-editor"
+            onSubmit={(event) => {
+              event.preventDefault()
+              if (collectionName.trim() && selected)
+                void mutate('create_collection', {
+                  parent_id: selected,
+                  name: collectionName,
+                  kind: collectionKind,
+                })
+            }}
+          >
+            <h3>New subcollection</h3>
+            <label htmlFor={collectionNameId}>
+              Collection name
+              <Input
+                id={collectionNameId}
+                value={collectionName}
+                onChange={(event) => setCollectionName(event.target.value)}
+                required
+                maxLength={120}
+                disabled={pending}
+              />
+            </label>
+            <label className="bb-notebook-picker">
+              <span>Collection type</span>
+              <select
+                value={collectionKind}
+                onChange={(event) => setCollectionKind(event.target.value)}
+                disabled={pending}
+              >
+                <option value="resource">Resource</option>
+                <option value="project">Project</option>
+                <option value="area">Area</option>
+              </select>
+            </label>
+            <Button
+              type="submit"
+              disabled={pending || !selected || !collectionName.trim()}
+            >
+              Create collection
+            </Button>
+          </form>
+        ) : null}
+      </>
+    )
+  }
+
+  function renderEditor() {
+    if (!editor || !catalog) return null
+    return (
+      <form className="bb-notebook-editor" onSubmit={saveNote}>
+        <h3>{editor.type === 'new' ? 'New note' : 'Edit note'}</h3>
+        {editor.type === 'new' ? (
+          <label className="bb-notebook-picker">
+            <span>Save to collection</span>
+            <select
+              value={editor.destination}
+              disabled={pending}
+              onChange={(event) =>
+                setEditor({ ...editor, destination: event.target.value })
+              }
+            >
+              <CollectionOptions catalog={catalog} />
+            </select>
+          </label>
+        ) : null}
+        <label htmlFor={noteTitleId}>
+          Note title
+          <Input
+            id={noteTitleId}
+            required
+            maxLength={500}
+            value={editor.title}
+            disabled={pending}
+            onChange={(event) =>
+              setEditor({ ...editor, title: event.target.value })
+            }
+          />
+        </label>
+        <label>
+          Note body (Markdown)
+          <textarea
+            rows={8}
+            maxLength={100000}
+            required={editor.type === 'new'}
+            value={editor.body}
+            disabled={pending}
+            onChange={(event) =>
+              setEditor({ ...editor, body: event.target.value })
+            }
+          />
+        </label>
+        <div className="bb-notebook-diagnostic-actions">
+          <Button type="submit" disabled={pending || !editor.title.trim()}>
+            Save note
+          </Button>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={pending}
+            onClick={() => setEditor(null)}
+          >
+            Cancel
+          </Button>
+        </div>
+      </form>
+    )
+  }
+
+  function renderPage() {
+    if (!page) return null
+    return (
+      <>
+        <ul className="bb-notebook-notes">
+          {page.items.map((note) => (
+            <li key={note.id} className="bb-notebook-note">
+              <h3>{note.title || 'Untitled note'}</h3>
+              <p className="bb-notebook-excerpt">{note.body}</p>
+              <Button
+                type="button"
+                size="sm"
+                variant="ghost"
+                disabled={pending}
+                onClick={() => void run('detail', { id: note.id })}
+              >
+                Read full note
+              </Button>
+            </li>
+          ))}
+        </ul>
+        {!page.items.length ? <p>No visible notes on this page.</p> : null}
+        <div className="bb-notebook-diagnostic-actions">
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending || offset === 0}
+            onClick={() =>
+              void run(
+                'list',
+                paramsFor({
+                  offset: Math.max(0, offset - 10),
+                  limit: 10,
+                }),
+              )
+            }
+          >
+            Previous page
+          </Button>
+          <Button
+            type="button"
+            variant="outline"
+            disabled={pending || page.next_offset === null}
+            onClick={() =>
+              void run(
+                'list',
+                paramsFor({ offset: page.next_offset, limit: 10 }),
+              )
+            }
+          >
+            Next page
+          </Button>
+        </div>
+      </>
+    )
   }
 
   return (
@@ -382,305 +740,16 @@ export function CollectionBrowser({
           Load statistics
         </Button>
       </div>
-      {catalog ? (
-        <>
-          <label className="bb-notebook-picker bb-notebook-field">
-            <span>Collection</span>
-            <select
-              value={selected}
-              disabled={pending}
-              onChange={(event) => {
-                setSelected(event.target.value)
-                clearNotes()
-                setError('')
-                setNotice('')
-              }}
-            >
-              <CollectionOptions catalog={catalog} />
-            </select>
-          </label>
-          <p>Manual changes affect BrainBro notes, not Hermes native memory.</p>
-          {!Object.values(catalog.capabilities).some(Boolean) ? (
-            <p>
-              This agent is read only. Enable read-write and check its token to
-              manage notes.
-            </p>
-          ) : null}
-          {can('create_note') ? (
-            <Button
-              type="button"
-              disabled={pending || !selected}
-              onClick={newNote}
-            >
-              New note
-            </Button>
-          ) : null}
-          {can('create_collection') ? (
-            <form
-              className="bb-notebook-editor"
-              onSubmit={(event) => {
-                event.preventDefault()
-                if (collectionName.trim() && selected)
-                  void mutate('create_collection', {
-                    parent_id: selected,
-                    name: collectionName,
-                    kind: collectionKind,
-                  })
-              }}
-            >
-              <h3>New subcollection</h3>
-              <label htmlFor={collectionNameId}>
-                Collection name
-                <Input
-                  id={collectionNameId}
-                  value={collectionName}
-                  onChange={(event) => setCollectionName(event.target.value)}
-                  required
-                  maxLength={120}
-                  disabled={pending}
-                />
-              </label>
-              <label className="bb-notebook-picker">
-                <span>Collection type</span>
-                <select
-                  value={collectionKind}
-                  onChange={(event) => setCollectionKind(event.target.value)}
-                  disabled={pending}
-                >
-                  <option value="resource">Resource</option>
-                  <option value="project">Project</option>
-                  <option value="area">Area</option>
-                </select>
-              </label>
-              <Button
-                type="submit"
-                disabled={pending || !selected || !collectionName.trim()}
-              >
-                Create collection
-              </Button>
-            </form>
-          ) : null}
-        </>
-      ) : null}
+      {renderCollectionControls()}
       {count !== null ? (
         <p>Organized items on server: {count} (before local suppression)</p>
       ) : null}
       {pending ? <p role="status">Loading collection…</p> : null}
       {error ? <p role="alert">{error}</p> : null}
       {notice ? <p role="status">{notice}</p> : null}
-      {editor && catalog ? (
-        <form className="bb-notebook-editor" onSubmit={saveNote}>
-          <h3>{editor.type === 'new' ? 'New note' : 'Edit note'}</h3>
-          {editor.type === 'new' ? (
-            <label className="bb-notebook-picker">
-              <span>Save to collection</span>
-              <select
-                value={editor.destination}
-                disabled={pending}
-                onChange={(event) =>
-                  setEditor({ ...editor, destination: event.target.value })
-                }
-              >
-                <CollectionOptions catalog={catalog} />
-              </select>
-            </label>
-          ) : null}
-          <label htmlFor={noteTitleId}>
-            Note title
-            <Input
-              id={noteTitleId}
-              required
-              maxLength={500}
-              value={editor.title}
-              disabled={pending}
-              onChange={(event) =>
-                setEditor({ ...editor, title: event.target.value })
-              }
-            />
-          </label>
-          <label>
-            Note body (Markdown)
-            <textarea
-              rows={8}
-              maxLength={100000}
-              required={editor.type === 'new'}
-              value={editor.body}
-              disabled={pending}
-              onChange={(event) =>
-                setEditor({ ...editor, body: event.target.value })
-              }
-            />
-          </label>
-          <div className="bb-notebook-diagnostic-actions">
-            <Button type="submit" disabled={pending || !editor.title.trim()}>
-              Save note
-            </Button>
-            <Button
-              type="button"
-              variant="ghost"
-              disabled={pending}
-              onClick={() => setEditor(null)}
-            >
-              Cancel
-            </Button>
-          </div>
-        </form>
-      ) : null}
-      {page ? (
-        <>
-          <ul className="bb-notebook-notes">
-            {page.items.map((note) => (
-              <li key={note.id} className="bb-notebook-note">
-                <h3>{note.title || 'Untitled note'}</h3>
-                <p className="bb-notebook-excerpt">{note.body}</p>
-                <Button
-                  type="button"
-                  size="sm"
-                  variant="ghost"
-                  disabled={pending}
-                  onClick={() => void run('detail', { id: note.id })}
-                >
-                  Read full note
-                </Button>
-              </li>
-            ))}
-          </ul>
-          {!page.items.length ? <p>No visible notes on this page.</p> : null}
-          <div className="bb-notebook-diagnostic-actions">
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending || offset === 0}
-              onClick={() =>
-                void run(
-                  'list',
-                  paramsFor({
-                    offset: Math.max(0, offset - 10),
-                    limit: 10,
-                  }),
-                )
-              }
-            >
-              Previous page
-            </Button>
-            <Button
-              type="button"
-              variant="outline"
-              disabled={pending || page.next_offset === null}
-              onClick={() =>
-                void run(
-                  'list',
-                  paramsFor({ offset: page.next_offset, limit: 10 }),
-                )
-              }
-            >
-              Next page
-            </Button>
-          </div>
-        </>
-      ) : null}
-      {detail ? (
-        <article className="bb-notebook-note" aria-label="Note detail">
-          <h3>{detail.title || 'Untitled note'}</h3>
-          <p className="bb-notebook-excerpt">{detail.body}</p>
-          {detail.truncated ? (
-            <p>
-              Note exceeds the display limit. Open BrainBro for the full text.
-            </p>
-          ) : null}
-          {detail.editable && detail.version && catalog ? (
-            <>
-              {can('edit_note') ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={pending || !!editor}
-                  onClick={editNote}
-                >
-                  Edit note
-                </Button>
-              ) : null}
-              {can('organize_note') ? (
-                <div className="bb-notebook-editor">
-                  <label className="bb-notebook-picker">
-                    <span>Add to collection</span>
-                    <select
-                      value={organizeTo}
-                      disabled={pending}
-                      onChange={(event) => setOrganizeTo(event.target.value)}
-                    >
-                      <option value="">Choose collection</option>
-                      {catalog.collections
-                        .filter((item) => !detail.collections.includes(item.id))
-                        .map((item) => (
-                          <option key={item.id} value={item.id}>
-                            {collectionLabel(item, catalog.collections)}
-                          </option>
-                        ))}
-                    </select>
-                  </label>
-                  <Button
-                    type="button"
-                    disabled={pending || !organizeTo}
-                    onClick={() =>
-                      void mutate('organize_note', {
-                        id: detail.id,
-                        version: detail.version,
-                        collection_id: organizeTo,
-                      })
-                    }
-                  >
-                    Add to collection
-                  </Button>
-                </div>
-              ) : null}
-              {can('archive_note') ? (
-                <Button
-                  type="button"
-                  variant="outline"
-                  disabled={pending}
-                  onClick={() => setArchiveOpen(true)}
-                >
-                  Archive note
-                </Button>
-              ) : null}
-              {archiveOpen ? (
-                <ConfirmDialog
-                  open={archiveOpen}
-                  title="Archive this note?"
-                  description="The note will leave its collections. This does not delete Hermes native memory."
-                  confirmLabel="Archive"
-                  onClose={() => setArchiveOpen(false)}
-                  onConfirm={async () => {
-                    await mutate('archive_note', {
-                      id: detail.id,
-                      version: detail.version,
-                      confirm: true,
-                    })
-                    setArchiveOpen(false)
-                  }}
-                />
-              ) : null}
-            </>
-          ) : null}
-          {openNote ? (
-            <Button type="button" variant="outline" onClick={() => void open()}>
-              Open in BrainBro
-            </Button>
-          ) : null}
-          <Button
-            type="button"
-            variant="ghost"
-            disabled={pending}
-            onClick={() => {
-              setDetail(null)
-              setEditor(null)
-            }}
-          >
-            Close note
-          </Button>
-        </article>
-      ) : null}
+      {renderEditor()}
+      {renderPage()}
+      {renderDetail()}
     </section>
   )
 }

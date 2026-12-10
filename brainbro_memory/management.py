@@ -71,6 +71,122 @@ class NotebookManager:
             )
         return note
 
+    def _collection_arguments(self, params, scope):
+        parent = self._destination(params, "parent_id", scope)
+        name = text(params.get("name"), 120, trim=True)
+        kind = params.get("kind", "resource")
+        if kind not in ("project", "area", "resource"):
+            raise NotebookError("invalid_arguments", "Choose a collection type.")
+        return {"name": name, "kind": kind, "parent_id": parent}
+
+    def _capture_arguments(self, params, scope):
+        destination = self._destination(params, "collection_id", scope)
+        return {
+            "kind": "note",
+            "title": text(params.get("title"), 500, trim=True),
+            "text": text(params.get("body"), 100000),
+            "collection_id": destination,
+            "idempotency_key": checked_id(params.get("operation_id")),
+        }
+
+    def _edit_arguments(self, params, scope):
+        note = self._note_for_write(params, scope)
+        return {
+            "id": uuid(note["id"]),
+            "version": note["version"],
+            "title": text(params.get("title"), 500, trim=True),
+            "body": text(params.get("body"), 100000, blank=True),
+        }
+
+    def _organize_arguments(self, params, scope):
+        note = self._note_for_write(params, scope)
+        destination = self._destination(params, "collection_id", scope)
+        return {"item_ids": [uuid(note["id"])], "collection_ids": [destination]}
+
+    def _archive_arguments(self, params, scope):
+        note = self._note_for_write(params, scope)
+        if params.get("confirm") is not True:
+            raise NotebookError("confirmation_required", "Confirm the archive action.")
+        return {"item_ids": [uuid(note["id"])]}
+
+    def _arguments(self, action, params, scope):
+        # Existing-note operations all use the same scoped, version-checked read.
+        match action:
+            case "create_collection":
+                return self._collection_arguments(params, scope)
+            case "create_note":
+                return self._capture_arguments(params, scope)
+            case "edit_note":
+                return self._edit_arguments(params, scope)
+            case "organize_note":
+                return self._organize_arguments(params, scope)
+            case "archive_note":
+                return self._archive_arguments(params, scope)
+            case _:
+                raise NotebookError("invalid_arguments", "Unknown notebook action.")
+
+    @staticmethod
+    def _collection_receipt(result, arguments):
+        if (
+            uuid(result.get("parent")) != arguments["parent_id"]
+            or result.get("name") != arguments["name"]
+            or result.get("kind") != arguments["kind"]
+        ):
+            raise invalid()
+        return uuid(result.get("id"))
+
+    @staticmethod
+    def _archive_receipt(result, arguments):
+        if result.get("archived") != arguments["item_ids"]:
+            raise invalid()
+        return arguments["item_ids"][0]
+
+    def _organize_receipt(self, result, arguments, scope):
+        items = rows(result, "items", 1)
+        if (
+            len(items) != 1
+            or uuid(items[0].get("id")) != arguments["item_ids"][0]
+            or not self.api.visible_note(items[0], scope)
+            or arguments["collection_ids"][0] not in self.api.member_ids(items[0])
+        ):
+            raise invalid()
+        return arguments["item_ids"][0]
+
+    def _capture_receipt(self, result, arguments, scope):
+        if (
+            not self.api.visible_note(result, scope)
+            or arguments["collection_id"] not in self.api.member_ids(result)
+            or result.get("title") != arguments["title"]
+            or result.get("body") != arguments["text"]
+        ):
+            raise invalid()
+        return uuid(result.get("id"))
+
+    def _edit_receipt(self, result, arguments, scope):
+        if (
+            not self.api.visible_note(result, scope)
+            or uuid(result.get("id")) != arguments["id"]
+            or result.get("title") != arguments["title"]
+            or result.get("body") != arguments["body"]
+        ):
+            raise invalid()
+        return uuid(result.get("id"))
+
+    def _receipt(self, action, result, arguments, scope):
+        match action:
+            case "create_collection":
+                return self._collection_receipt(result, arguments)
+            case "archive_note":
+                return self._archive_receipt(result, arguments)
+            case "organize_note":
+                return self._organize_receipt(result, arguments, scope)
+            case "create_note":
+                return self._capture_receipt(result, arguments, scope)
+            case "edit_note":
+                return self._edit_receipt(result, arguments, scope)
+            case _:
+                raise invalid()
+
     def mutate(self, action, params):
         if action not in ACTIONS:
             raise NotebookError("invalid_arguments", "Unknown notebook action.")
@@ -80,83 +196,11 @@ class NotebookManager:
         if not catalog["capabilities"][action]:
             raise NotebookError("permission_denied", "BrainBro does not allow this action.")
         scope = {collection["id"] for collection in catalog["collections"]}
-        if action == "create_collection":
-            parent = self._destination(params, "parent_id", scope)
-            name = text(params.get("name"), 120, trim=True)
-            kind = params.get("kind", "resource")
-            if kind not in ("project", "area", "resource"):
-                raise NotebookError("invalid_arguments", "Choose a collection type.")
-            arguments = {"name": name, "kind": kind, "parent_id": parent}
-        elif action == "create_note":
-            destination = self._destination(params, "collection_id", scope)
-            arguments = {
-                "kind": "note",
-                "title": text(params.get("title"), 500, trim=True),
-                "text": text(params.get("body"), 100000),
-                "collection_id": destination,
-                "idempotency_key": checked_id(params.get("operation_id")),
-            }
-        else:
-            # Existing notes may be shared or published; changes to those would
-            # have effects outside this connection's authorized collections.
-            note = self._note_for_write(params, scope)
-            note_id = uuid(note["id"])
-            if action == "edit_note":
-                arguments = {
-                    "id": note_id,
-                    "version": note["version"],
-                    "title": text(params.get("title"), 500, trim=True),
-                    "body": text(params.get("body"), 100000, blank=True),
-                }
-            elif action == "organize_note":
-                destination = self._destination(params, "collection_id", scope)
-                arguments = {"item_ids": [note_id], "collection_ids": [destination]}
-            else:
-                if params.get("confirm") is not True:
-                    raise NotebookError("confirmation_required", "Confirm the archive action.")
-                arguments = {"item_ids": [note_id]}
+        arguments = self._arguments(action, params, scope)
 
         # Do not send a mutation after profile settings or local recall state changed.
         self.store.outbox.ensure_recall()
         self.check_current()
         result = self.client.call(ACTIONS[action], arguments)
         self.check_current()
-        if action == "create_collection":
-            if (
-                uuid(result.get("parent")) != parent
-                or result.get("name") != name
-                or result.get("kind") != kind
-            ):
-                raise invalid()
-            return {"id": uuid(result.get("id"))}
-        if action == "archive_note":
-            if result.get("archived") != [note_id]:
-                raise invalid()
-            return {"id": note_id}
-        if action == "organize_note":
-            items = rows(result, "items", 1)
-            if (
-                len(items) != 1
-                or uuid(items[0].get("id")) != note_id
-                or not self.api.visible_note(items[0], scope)
-                or destination not in self.api.member_ids(items[0])
-            ):
-                raise invalid()
-            return {"id": note_id}
-        if not self.api.visible_note(result, scope):
-            raise invalid()
-        result_id = uuid(result.get("id"))
-        if action == "create_note":
-            if (
-                destination not in self.api.member_ids(result)
-                or result.get("title") != arguments["title"]
-                or result.get("body") != arguments["text"]
-            ):
-                raise invalid()
-        elif (
-            result_id != note_id
-            or result.get("title") != arguments["title"]
-            or (result.get("body") != arguments["body"])
-        ):
-            raise invalid()
-        return {"id": result_id}
+        return {"id": self._receipt(action, result, arguments, scope)}
