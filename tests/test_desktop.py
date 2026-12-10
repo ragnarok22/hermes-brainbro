@@ -23,7 +23,7 @@ def desktop_rpc(hermes):
 
 @pytest.fixture
 def remote(hermes, monkeypatch):
-    root = hermes.env["BRAINBRO_COLLECTION_ID"]
+    root = hermes.env["BRAINBRO_DEFAULT_COLLECTION_ID"]
     remote = Mock(return_value={"collections": [{"id": root, "parent": None}]})
     remote.tools = Mock(return_value=READ | WRITE)
     remote.root = root

@@ -20,7 +20,7 @@ STATUS_ERRORS = {
     ErrorCode.INVALID_RESPONSE: "BrainBro returned an unsupported status response.",
     ErrorCode.TOOL_REFUSED: "BrainBro refused to verify access to the configured collection.",
     ErrorCode.COLLECTION_MISMATCH: "The configured collection is not accessible.",
-    ErrorCode.UNSCOPED_CREDENTIAL: "Limit the BrainBro connection to the configured collection.",
+    ErrorCode.UNSCOPED_CREDENTIAL: "Limit the BrainBro connection to the intended collections.",
     ErrorCode.UNSUPPORTED_FEATURE: "Update BrainBro to a release with the official scoped MCP tools.",
     ErrorCode.RECONCILIATION_REQUIRED: "Local memory requires administrator reconciliation.",
 }
@@ -46,6 +46,11 @@ class MemoryStore:
     def __init__(self, client, home, *, primary):
         self.client = client
         self.settings = client.settings
+        if not self.settings.collection_id:
+            raise BrainBroError(
+                "The default collection has not been resolved.",
+                code=ErrorCode.COLLECTION_MISMATCH,
+            )
         self.writable = primary and self.settings.mode == "read-write"
         self.outbox = Outbox(home, self.settings)
         self.api = OfficialAPI(client)
@@ -136,7 +141,7 @@ class MemoryStore:
         limit = min(100, self.settings.limit * 3)
         result = self.client.call(
             "search_items",
-            {"collection_id": self.settings.collection_id, "query": query, "limit": limit},
+            {"query": query, "limit": limit},
         )
         candidates = []
         for item in rows(result, "items", limit):
@@ -286,7 +291,7 @@ class MemoryStore:
     def _send(self, operation, payload):
         if self.outbox.migration_required():
             raise reconciliation()
-        scope, writable = self.api.verify()
+        scope, writable = self.api.verify(for_write=True)
         if not writable:
             raise BrainBroError("BrainBro refused writes.", code=ErrorCode.TOOL_REFUSED)
         credential = fingerprint("credential\n" + self.settings.token)
@@ -311,7 +316,10 @@ class MemoryStore:
                     "idempotency_key": operation,
                 },
             )
-            if not self.api.visible_note(item, scope):
+            if (
+                not self.api.visible_note(item, scope)
+                or self.settings.collection_id not in self.api.member_ids(item)
+            ):
                 raise conflict()
             return {"applied": True, "id": uuid(item["id"])}
         item_id = plan["id"]

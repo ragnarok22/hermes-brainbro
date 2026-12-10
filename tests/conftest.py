@@ -27,7 +27,7 @@ def hermes(tmp_path):
         "BRAINBRO_MCP_URL": "https://alpha.example.invalid/api/mcp",
         "BRAINBRO_API_TOKEN": "fake-token",
         "BRAINBRO_MODE": "read-write",
-        "BRAINBRO_COLLECTION_ID": "00000000-0000-0000-0000-000000000001",
+        "BRAINBRO_DEFAULT_COLLECTION_ID": "00000000-0000-0000-0000-000000000001",
     }
     secrets = types.ModuleType("agent.secret_scope")
     secrets.__dict__.update(

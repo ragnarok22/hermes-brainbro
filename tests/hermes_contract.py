@@ -111,7 +111,7 @@ def fake_brainbro():
                             else {"structuredContent": {**note, "body": arguments["text"]}}
                         )
                     case "search_items":
-                        assert arguments["collection_id"] == COLLECTIONS[profile]
+                        assert "collection_id" not in arguments
                         result = {"structuredContent": {"items": [note]}}
                     case "get_items":
                         assert arguments["ids"] == [note["id"]]
@@ -316,7 +316,7 @@ def verify_native_config(home: Path, endpoint: str) -> None:
 
         values = {
             "mcp_url": f"{endpoint}/beta",
-            "collection_id": COLLECTIONS["beta"],
+            "default_collection_id": COLLECTIONS["beta"],
             "api_token": "initial-token",
             "mode": "read-write",
             "timeout": 0.5,
@@ -391,7 +391,7 @@ def main():
                 (profile_home / ".env").write_text(
                     f"BRAINBRO_MCP_URL={endpoint}/{profile}\n"
                     f"BRAINBRO_API_TOKEN=fake-{profile}\n"
-                    f"BRAINBRO_COLLECTION_ID={collection}\n"
+                    f"BRAINBRO_DEFAULT_COLLECTION_ID={collection}\n"
                 )
                 (profile_home / "config.yaml").write_text("memory:\n  provider: brainbro\n")
             else:
@@ -405,7 +405,7 @@ def main():
                 "HERMES_HOME": str(home),
                 "BRAINBRO_MCP_URL": f"{endpoint}/alpha",
                 "BRAINBRO_API_TOKEN": "fake-alpha",
-                "BRAINBRO_COLLECTION_ID": COLLECTIONS["alpha"],
+                "BRAINBRO_DEFAULT_COLLECTION_ID": COLLECTIONS["alpha"],
             },
         ):
             install_from_git(repo, home, revision)

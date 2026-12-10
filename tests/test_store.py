@@ -140,7 +140,7 @@ def test_status_and_scope(pair):
     client.collections = []
     assert store.status()["error_code"] == "collection_mismatch"
     client.collections = [{"id": COLLECTION, "parent": None}, {"id": OTHER, "parent": None}]
-    assert store.status()["error_code"] == "unscoped_credential"
+    assert store.status()["ready"]
     client.collections[1]["parent"] = COLLECTION
     assert store.status()["ready"]
     client.collections[0]["parent"] = OTHER
@@ -156,7 +156,7 @@ def test_scope_and_bounded_query(pair):
     client.note("Other", collections=[{"id": OTHER}])
     assert store.search("x" * 700) == [{"id": NOTE, "title": item["title"], "body": item["body"]}]
     args = next(args for name, args in client.calls if name == "search_items")
-    assert args["collection_id"] == COLLECTION and len(args["query"]) == 500
+    assert "collection_id" not in args and len(args["query"]) == 500
     assert client.calls[-1] == ("get_items", {"ids": [NOTE]})
     assert store.search("   ") == []
 
@@ -667,3 +667,48 @@ def test_lost_database_with_surviving_guard_blocks_recall(pair, tmp_path):
     assert restored.sync_status()["recall_blocked"]
     with pytest.raises(BrainBroError):
         restored.search("uv")
+
+
+def test_multi_collection_search_and_fixed_default_destination(pair):
+    client, store = pair
+    child = str(uuid4())
+    client.collections = [
+        {"id": OTHER, "parent": None},
+        {"id": child, "parent": COLLECTION},
+        {"id": COLLECTION, "parent": None},
+    ]
+    assert store.api.discover_default() == min(COLLECTION, OTHER)
+    allowed = client.note("Another authorized collection", collections=[{"id": OTHER}])
+    descendant = client.note("Nested collection", collections=[{"id": child}])
+    client.note("Outside the token", collections=[{"id": str(uuid4())}])
+    assert {item["id"] for item in store.search("collection")} == {allowed["id"], descendant["id"]}
+    managed_id = save(store, "Managed fact")
+    capture = next(args for name, args in client.calls if name == "capture")
+    assert capture["collection_id"] == COLLECTION
+    # Do not mutate a managed note shared into another authorized root.
+    client.notes[managed_id]["collections"].append({"id": OTHER})
+    store.forget("memory", "Managed fact")
+    assert not store.replay()
+    error_code(store, ErrorCode.RECONCILIATION_REQUIRED)
+
+
+def test_revoked_default_does_not_redirect_pending_writes(pair):
+    client, store = pair
+    store.remember("memory", "Pending fact")
+    client.collections = [{"id": OTHER, "parent": None}]
+    assert store.status()["error_code"] == "collection_mismatch"
+    assert not store.replay()
+    assert store.sync_status()["pending"] == 1
+    assert not any(name == "capture" for name, _ in client.calls)
+
+
+def test_discovery_requires_scoped_nonempty_collections(pair):
+    client, store = pair
+    client.collections = []
+    with pytest.raises(BrainBroError) as error:
+        store.api.discover_default()
+    assert error.value.code == ErrorCode.COLLECTION_MISMATCH
+    client.names |= {"list_inbox"}
+    with pytest.raises(BrainBroError) as error:
+        store.api.discover_default()
+    assert error.value.code == ErrorCode.UNSCOPED_CREDENTIAL

@@ -9,7 +9,7 @@ A standalone memory provider for [Hermes Agent](https://github.com/NousResearch/
 - Exposes search and status tools. Remember and archive tools are shown only to
   primary agents in read-write mode.
 - Uses the official BrainBro MCP API with collection-restricted credentials and no extra runtime Python dependency.
-- Binds credentials and collection to each Hermes profile; fails open on remote outages.
+- Binds credentials and a default write collection to each Hermes profile; fails open on remote outages.
 - Adds a read-only memory search panel in Hermes Desktop.
 
 This is an initial integration, not an independent LLM-based conversation extraction service. Hermes decides which durable facts to remember through its memory tool. It does not automatically export full turns.
@@ -44,12 +44,15 @@ discovery, the wheel also declares a Hermes memory-provider entry point.
 
 ## Set up a profile
 
-Requires BrainBro **v1.3.0 or later**, with official collection restrictions, scored search, capture idempotency and archival receipts. CI pins the [v1.3.0 release commit](https://github.com/TheBrainBro/brainbro/tree/599d3d03b97799c5a0d6b6b02ba6c6ce97dc9564). Older releases and the experimental fork contract are not supported. Create a dedicated collection in BrainBro, then create a personal API token restricted to that collection in **Settings → Personal tokens** (do not select whole-account access). Personal tokens currently have all permissions within their server-side reach; this plugin defaults to local `recall-only` mode. Direct OAuth sign-in/refresh is not implemented by the memory provider yet. The provider uses POSIX file locking (Linux/macOS).
+Requires BrainBro **v1.3.0 or later**, with official collection restrictions, scored search, capture idempotency and archival receipts. CI pins the [v1.3.0 release commit](https://github.com/TheBrainBro/brainbro/tree/599d3d03b97799c5a0d6b6b02ba6c6ce97dc9564). Older releases and the experimental fork contract are not supported. Create a personal API token restricted to one or more intended collections in **Settings → Personal tokens** (do not select whole-account access). Personal tokens currently have all permissions within their server-side reach; this plugin defaults to local `recall-only` mode. Direct OAuth sign-in/refresh is not implemented by the memory provider yet. The provider uses POSIX file locking (Linux/macOS).
 
 In Hermes Desktop, open settings for the agent or profile you want to configure.
 Under **Memory**, select **BrainBro** as the provider and open **Full config…**.
-Enter the MCP endpoint, collection UUID and scoped token, then save. When editing
-an existing configuration, leave the token field blank to keep the current token.
+Enter the MCP endpoint and scoped token, then save. **Default collection (optional)**
+chooses where new memories are written. Leave it blank to discover the first
+accessible root (ordered by UUID) and persist it in the profile's own .env on
+first successful connection. When editing an existing configuration, leave the
+token and default collection fields blank to keep their saved values.
 Changing the MCP endpoint requires a different token. When editing .env or using the CLI directly, rotate the token explicitly as well.
 
 You can also select `brainbro` in `hermes memory setup`. Both setup paths use the
@@ -60,7 +63,8 @@ To configure it by hand, add:
 BRAINBRO_MCP_URL=https://brainbro.example.com/api/mcp
 BRAINBRO_API_TOKEN=your-collection-scoped-token
 BRAINBRO_MODE=recall-only
-BRAINBRO_COLLECTION_ID=00000000-0000-0000-0000-000000000000
+# Optional: auto-discovered and saved on first connection.
+# BRAINBRO_DEFAULT_COLLECTION_ID=00000000-0000-0000-0000-000000000000
 BRAINBRO_TIMEOUT=3
 BRAINBRO_RECALL_LIMIT=5
 BRAINBRO_MIN_SCORE=0.5
@@ -72,6 +76,15 @@ If configuring by hand, select the provider in the same profile's `config.yaml`:
 memory:
   provider: brainbro
 ```
+
+The token determines the readable collections, including reachable descendants.
+The default collection is the write destination, not a search filter. An empty
+scope or a revoked default fails closed; the plugin never silently picks a
+replacement. Managed edits and archival remain constrained to the default
+subtree. To change the default intentionally, first reconcile pending operations
+and local suppressions in the previous collection. For an existing installation,
+set the previous destination explicitly using the new variable before restarting;
+the previous configuration key is not supported.
 
 Start a new session or restart the gateway after setup or credential changes.
 Each profile needs its own literal settings. Shell exports are ignored, and
@@ -86,7 +99,7 @@ symlinked `.env` files, template references and shared overrides are rejected. A
    running Desktop. Review the source revision in the install dialog.
 3. Enable the Desktop half and open **BrainBro** in the sidebar. Choose a Hermes
    agent from the menu (grouped by machine), then search for a topic or detail.
-   Use **Show more** to expand a longer excerpt from the agent's collection.
+   Use **Show more** to expand a longer excerpt from the agent's authorized collections.
 
 Searches run only when submitted. The panel uses Hermes' profile-routed RPC for
 local and remote agents, clears results when the route changes, and keeps tokens
@@ -99,7 +112,7 @@ last sync error without contacting BrainBro. In read-write mode with a writable
 collection token, **Retry sync** asks for confirmation and attempts one existing
 queued operation. **Inspect pending operations** shows only action, target, sequence and error metadata. The note browser itself is read-only.
 
-**Browse collection**, **Read full note**, and **Load statistics** use the official MCP tools. Search also includes reachable subcollections; browsing and the organized-item count refer to the selected collection directly. The count includes non-note items and is before local suppression; displayed pages include notes only and can contain fewer results. Update the Agent and Desktop halves together. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
+**Browse collection**, **Read full note**, and **Load statistics** use the official MCP tools. Search includes every token-authorized collection and reachable subcollection; browsing and the organized-item count refer to the default collection directly. The count includes non-note items and is before local suppression; displayed pages include notes only and can contain fewer results. Update the Agent and Desktop halves together. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
 
 ## Migrating from the experimental fork
 
@@ -129,9 +142,9 @@ the Desktop half is installed separately.
 
 ## Behavior
 
-- `brainbro_search`: bounded collection-filtered search. Only organized notes with an adequate official relevance score are recalled; the minimum score defaults to 0.5 and can be adjusted.
+- `brainbro_search`: bounded search across the token's authorized collections. Only organized notes with an adequate official relevance score are recalled; the minimum score defaults to 0.5 and can be adjusted.
 - `brainbro_status`: reports endpoint reachability, authentication when verified,
-  the configured collection and its permissions, and the probe latency in
+  the default collection and its permissions, and the probe latency in
   milliseconds. It also shows the pending count and any saved error on the first
   queued operation. It does not expose credentials or note bodies.
 - `brainbro_remember`, `brainbro_forget`: primary-agent, read-write operations. An accepted local queue entry is not a successful remote write. Forget archives only a UUID managed by this profile, and only if the note still contains exactly the original fact and is not shared outside the scope or public. It does not delete history. Unmapped facts do not trigger an archive of someone else's note.
@@ -143,7 +156,7 @@ the Desktop half is installed separately.
   separated by endpoint and collection. In `recall-only`, native remove/replace
   still suppress mapped note UUIDs locally, including renamed notes.
 - If a permanent conflict stalls the FIFO, inspect the server and pending count; do not delete the state database to clear an error. It contains pending text and tombstones. A user may explicitly re-add a fact in read-write mode; the tombstone clears only after acknowledged remote mutation, never before a later queued remove.
-- Each profile must explicitly own its URL, collection and token. Shared, interpolated or ambient credentials are refused. Use distinct collections for agents with different data access. No automatic publication or full transcript upload.
+- Each profile must own its URL, token and saved default collection. Shared, interpolated or ambient credentials are refused. Use distinct collections for agents with different data access. No automatic publication or full transcript upload.
 
 ### Recall recovery (host administrator)
 

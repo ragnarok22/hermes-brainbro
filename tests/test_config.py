@@ -8,7 +8,7 @@ class ConfigTests(unittest.TestCase):
         self.values = {
             "BRAINBRO_MCP_URL": "https://brainbro.example/api/mcp",
             "BRAINBRO_API_TOKEN": "test-secret-token",
-            "BRAINBRO_COLLECTION_ID": "00000000-0000-0000-0000-000000000001",
+            "BRAINBRO_DEFAULT_COLLECTION_ID": "00000000-0000-0000-0000-000000000001",
         }
 
     def test_settings(self):
@@ -18,9 +18,8 @@ class ConfigTests(unittest.TestCase):
         self.assertNotIn(self.values["BRAINBRO_API_TOKEN"], repr(settings))
 
     def test_missing_collection(self):
-        self.values.pop("BRAINBRO_COLLECTION_ID")
-        with self.assertRaises(ValueError):
-            Settings.from_reader(self.values.get)
+        self.values.pop("BRAINBRO_DEFAULT_COLLECTION_ID")
+        self.assertEqual(Settings.from_reader(self.values.get).collection_id, "")
 
     def test_insecure_remote_rejected(self):
         self.values["BRAINBRO_MCP_URL"] = "http://192.168.1.10/api/mcp"

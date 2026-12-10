@@ -18,6 +18,7 @@ from .profile import (
     active_profile_home,
     profile_settings,
     read_profile_config,
+    resolve_profile_settings,
     write_profile_config,
 )
 from .store import MemoryStore
@@ -36,7 +37,7 @@ READ_TOOLS = [
     },
     {
         "name": "brainbro_search",
-        "description": "Search relevant notes in the configured BrainBro memory collection.",
+        "description": "Search relevant notes across the BrainBro collections authorized for this profile.",
         "parameters": {
             "type": "object",
             "properties": {"query": {"type": "string", "maxLength": 500}},
@@ -104,7 +105,7 @@ class BrainBroMemoryProvider(MemoryProvider):
         return True
 
     def unavailable_reason(self):
-        return "Configure the BrainBro endpoint, token and collection in this profile's .env."
+        return "Configure the BrainBro endpoint and scoped token in this profile's .env."
 
     def initialize(self, session_id, **kwargs):
         self._registering_tools = False
@@ -114,7 +115,11 @@ class BrainBroMemoryProvider(MemoryProvider):
         if kwargs.get("hermes_home") and Path(kwargs["hermes_home"]).resolve() != home:
             raise ProfileError("Hermes profile identity mismatch.")
         self._session = None
-        settings = profile_settings(home)
+        try:
+            settings = resolve_profile_settings(home)
+        except BrainBroError:
+            logger.warning("BrainBro default collection unavailable; continuing without remote memory.")
+            return
         primary = kwargs.get("agent_context") == "primary"
         self._session = _Session(
             home,

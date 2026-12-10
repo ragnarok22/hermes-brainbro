@@ -9,10 +9,12 @@ from unittest.mock import Mock
 import pytest
 from dotenv import dotenv_values
 
+from brainbro_memory.client import BrainBroError, ErrorCode
+
 NATIVE_VALUES = {
     "mcp_url": "https://brainbro.example/api/mcp",
     "api_token": 'token-with-#-and-\\\\"',
-    "collection_id": "00000000-0000-0000-0000-000000000001",
+    "default_collection_id": "00000000-0000-0000-0000-000000000001",
 }
 
 
@@ -140,7 +142,7 @@ def test_native_update_preserves_legacy_env(native):
     [
         ({"mcp_url": "https://brainbro.example:invalid/api/mcp"}, "endpoint"),
         ({"mcp_url": "https://brainbro.example/api/\nmcp"}, "single-line"),
-        ({"collection_id": "not-a-uuid"}, "collection UUID"),
+        ({"default_collection_id": "not-a-uuid"}, "collection UUID"),
         ({"timeout": "invalid"}, "Timeout"),
         ({"recall_limit": 11}, "recall limit"),
         ({"api_token": "${SHARED_TOKEN}"}, "literal"),
@@ -220,3 +222,45 @@ def test_endpoint_change_requires_new_token_and_private_env(native):
     settings = hermes.profile.profile_settings(hermes.home)
     assert settings.url == "https://other.invalid/api/mcp" and settings.token == "new-token"
     assert S_IMODE(path.stat().st_mode) == 0o600
+
+
+def test_default_collection_discovered_and_saved_once(native, monkeypatch):
+    hermes, config = native
+    profile = hermes.profile
+    home = str(hermes.home)
+    values = {key: value for key, value in NATIVE_VALUES.items() if key != "default_collection_id"}
+    profile.write_profile_config(values, home)
+    assert not profile.profile_settings(hermes.home).collection_id
+    selected = NATIVE_VALUES["default_collection_id"]
+    discover = Mock(return_value=selected)
+    monkeypatch.setattr(profile.OfficialAPI, "discover_default", discover)
+    assert profile.resolve_profile_settings(hermes.home).collection_id == selected
+    assert profile.read_profile_config(home)["values"]["default_collection_id"] == selected
+    assert S_IMODE((hermes.home / ".env").stat().st_mode) == 0o600
+    profile.write_profile_config({"default_collection_id": ""}, home)
+    assert profile.resolve_profile_settings(hermes.home).collection_id == selected
+    discover.assert_called_once_with()
+    assert config.invalidate_env_cache.call_count == 2
+
+
+def test_failed_discovery_does_not_save_or_select_another_collection(native, monkeypatch):
+    hermes, _ = native
+    profile = hermes.profile
+    values = {key: value for key, value in NATIVE_VALUES.items() if key != "default_collection_id"}
+    profile.write_profile_config(values, str(hermes.home))
+    path = hermes.home / ".env"
+    before = path.read_bytes()
+    discover = Mock(side_effect=BrainBroError("offline", code=ErrorCode.CONNECTION_FAILED))
+    monkeypatch.setattr(profile.OfficialAPI, "discover_default", discover)
+    with pytest.raises(BrainBroError):
+        profile.resolve_profile_settings(hermes.home)
+    assert path.read_bytes() == before
+    discover.side_effect = None
+    discover.return_value = NATIVE_VALUES["default_collection_id"]
+    directory = hermes.home / "brainbro-memory"
+    directory.mkdir()
+    (directory / "unreconciled.guard").touch()
+    with pytest.raises(BrainBroError) as error:
+        profile.resolve_profile_settings(hermes.home)
+    assert error.value.code == ErrorCode.RECONCILIATION_REQUIRED
+    assert path.read_bytes() == before
