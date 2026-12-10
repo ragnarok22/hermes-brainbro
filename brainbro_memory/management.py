@@ -201,6 +201,9 @@ class NotebookManager:
         # Do not send a mutation after profile settings or local recall state changed.
         self.store.outbox.ensure_recall()
         self.check_current()
+        if action == "create_note":
+            self.store.outbox.begin_manual_capture(self.store.settings, arguments)
+        self.check_current()
         result = self.client.call(ACTIONS[action], arguments)
         self.check_current()
         return {"id": self._receipt(action, result, arguments, scope)}

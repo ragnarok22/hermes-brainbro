@@ -122,7 +122,12 @@ cannot create a new root. Public notes and notes shared outside the token's
 scope cannot be modified from this panel. Explicit manual changes affect
 BrainBro, not Hermes native memory; later automatic sync may require
 reconciliation if a managed note was changed or archived. Manual writes are
-never automatically retried; verify an uncertain result before retrying. The count includes non-note items and is before local suppression; displayed pages include notes only and can contain fewer results. Update the Agent and Desktop halves together. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
+never automatically retried; verify an uncertain result before retrying. Manual
+capture retries keep their original operation UUID, endpoint, credential and
+payload binding in a private profile-wide journal. Retries with a changed
+connection or draft, an expired receipt window (23 hours), or a backward clock
+are refused. Retain and back up `brainbro-memory/manual-captures.db`; if local
+state is lost or restored, reconcile outstanding drafts before resubmitting. The count includes non-note items and is before local suppression; displayed pages include notes only and can contain fewer results. Update the Agent and Desktop halves together. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
 
 ## Migrating from the experimental fork
 

@@ -1,3 +1,5 @@
+import sqlite3
+import time
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call
 from uuid import uuid4
@@ -395,3 +397,88 @@ def test_notebook_never_claims_success_without_receipt(
         **params,
     )
     assert not result["success"] and result["code"] == "invalid_response"
+
+
+def _manual_capture_params(notebook):
+    return {
+        "action": "create_note",
+        "title": "Private manual title",
+        "body": "Private manual Markdown body",
+        "collection_id": notebook.second,
+        "operation_id": str(uuid4()),
+    }
+
+
+def test_manual_capture_retry_reuses_original_key(desktop_rpc, notebook, remote, hermes):
+    params = _manual_capture_params(notebook)
+    attempts = []
+
+    def respond(name, args):
+        result = notebook.respond(name, args)
+        if name == "capture":
+            attempts.append(args.copy())
+            if len(attempts) == 1:
+                raise BrainBroError("Lost response", code=ErrorCode.CONNECTION_FAILED)
+        return result
+
+    remote.side_effect = respond
+    assert desktop_rpc("manage", **params)["code"] == "connection_failed"
+    # A new RPC constructs a new store. The same credential can retry the key.
+    assert desktop_rpc("manage", **params) == {"success": True, "id": notebook.created}
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert attempts[0]["idempotency_key"] == params["operation_id"]
+    journal = hermes.home / "brainbro-memory" / "manual-captures.db"
+    assert journal.stat().st_mode & 0o077 == 0
+    data = journal.read_bytes()
+    for value in (hermes.env["BRAINBRO_API_TOKEN"], params["title"], params["body"]):
+        assert value.encode() not in data
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["token", "endpoint", "default_and_token", "title", "body", "destination", "expired", "clock"],
+)
+def test_manual_capture_refuses_unsafe_retry(desktop_rpc, notebook, remote, hermes, change):
+    params = _manual_capture_params(notebook)
+
+    def respond(name, args):
+        result = notebook.respond(name, args)
+        if name == "capture":
+            raise BrainBroError("Lost response", code=ErrorCode.CONNECTION_FAILED)
+        return result
+
+    remote.side_effect = respond
+    assert desktop_rpc("manage", **params)["code"] == "connection_failed"
+    remote.side_effect = notebook.respond
+    match change:
+        case "token":
+            hermes.env["BRAINBRO_API_TOKEN"] = "rotated-token"
+        case "endpoint":
+            hermes.env["BRAINBRO_MCP_URL"] = "https://replacement.example.invalid/api/mcp"
+        case "default_and_token":
+            hermes.env["BRAINBRO_DEFAULT_COLLECTION_ID"] = notebook.second
+            hermes.env["BRAINBRO_API_TOKEN"] = "rotated-token"
+        case "title" | "body":
+            params[change] = "Changed draft"
+        case "destination":
+            params["collection_id"] = remote.root
+        case "expired" | "clock":
+            journal = hermes.home / "brainbro-memory" / "manual-captures.db"
+            started = time.time() - 24 * 3600 if change == "expired" else time.time() + 60
+            with sqlite3.connect(journal) as db:
+                db.execute("UPDATE capture_attempt SET started=?", (started,))
+
+    result = desktop_rpc("manage", **params)
+    assert not result["success"] and result["code"] == "reconciliation_required"
+    assert len([entry for entry in remote.call_args_list if entry.args[0] == "capture"]) == 1
+    assert "rotated-token" not in str(result)
+
+
+def test_manual_capture_requires_private_journal(
+    desktop_rpc, notebook, remote, hermes, queued_store
+):
+    path = hermes.home / "brainbro-memory" / "manual-captures.db"
+    path.symlink_to(hermes.home / "unrelated")
+    result = desktop_rpc("manage", **_manual_capture_params(notebook))
+    assert result["code"] == "local_state_unavailable"
+    assert not any(entry.args[0] == "capture" for entry in remote.call_args_list)

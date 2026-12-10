@@ -8,7 +8,7 @@ from apps.accounts.models import ApiToken, OAuthClient, Permission
 from apps.items.models import Collection, Item
 from apps.mcp.models import CaptureKey
 
-from brainbro_memory.client import BrainBroClient, BrainBroError
+from brainbro_memory.client import BrainBroClient, BrainBroError, ErrorCode
 from brainbro_memory.config import Settings
 from brainbro_memory.management import NotebookManager
 from brainbro_memory.official import OfficialAPI
@@ -229,3 +229,50 @@ def test_manual_notebook_http_contract(live_server, user, tmp_path):
     manager.mutate("archive_note", {"id": note_id, "version": detail["version"], "confirm": True})
     assert Item.objects.get(pk=note_id).status == Item.Status.ARCHIVED
     assert store.sync_status()["pending"] == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_manual_capture_retry_is_bound_to_original_connection(live_server, user, tmp_path):
+    collection = Collection.objects.create(owner=user, name="Notebook")
+    _, token = ApiToken.issue(user, "Original", collection_ids=[str(collection.id)])
+    settings = Settings(
+        url=live_server.url + "/api/mcp",
+        token=token,
+        collection_id=str(collection.id),
+        mode="read-write",
+        timeout=5,
+    )
+    client = BrainBroClient(settings)
+    original = client.call
+
+    def lost_response(name, arguments):
+        result = original(name, arguments)
+        if name == "capture":
+            raise BrainBroError("Synthetic lost acknowledgement")
+        return result
+
+    client.call = lost_response
+    manager = NotebookManager(MemoryStore(client, tmp_path, primary=True), lambda: None)
+    params = {
+        "title": "Manual retry",
+        "body": "A distinctive note",
+        "collection_id": str(collection.id),
+        "operation_id": str(uuid4()),
+    }
+    with pytest.raises(BrainBroError):
+        manager.mutate("create_note", params)
+    assert Item.objects.filter(collections=collection).count() == 1
+
+    _, rotated = ApiToken.issue(user, "Rotated", collection_ids=[str(collection.id)])
+    rotated_store = MemoryStore(
+        BrainBroClient(replace(settings, token=rotated)), tmp_path, primary=True
+    )
+    with pytest.raises(BrainBroError) as error:
+        NotebookManager(rotated_store, lambda: None).mutate("create_note", params)
+    assert error.value.code == ErrorCode.RECONCILIATION_REQUIRED
+    assert Item.objects.filter(collections=collection).count() == 1
+
+    original_store = MemoryStore(BrainBroClient(settings), tmp_path, primary=True)
+    note_id = NotebookManager(original_store, lambda: None).mutate("create_note", params)["id"]
+    assert str(Item.objects.get(collections=collection).id) == note_id
+    assert Item.objects.filter(collections=collection).count() == 1
