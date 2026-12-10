@@ -1,5 +1,4 @@
 import {
-  Badge,
   Button,
   Codicon,
   gatewayActivationEpoch,
@@ -133,9 +132,6 @@ function Notebook({
         <div className="bb-notebook-brand">
           <Codicon name="notebook" size={18} />
           <strong>BrainBro</strong>
-          {view === 'notes' ? (
-            <Badge variant="outline">Notes are read only</Badge>
-          ) : null}
         </div>
         <div className="bb-notebook-agents">
           <label className="bb-notebook-picker">
@@ -284,7 +280,7 @@ function Search({
           <p id={hintId} className="bb-notebook-hint">
             {label ? (
               <>
-                Collection for <strong>{label}</strong>
+                Authorized collections for <strong>{label}</strong>
               </>
             ) : (
               guidance

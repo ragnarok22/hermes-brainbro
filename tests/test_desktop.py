@@ -1,3 +1,5 @@
+import sqlite3
+import time
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call
 from uuid import uuid4
@@ -193,3 +195,290 @@ def test_search_rejects_unscoped_token(desktop_rpc, remote):
     remote.tools.return_value = READ | WRITE | {"list_inbox"}
     assert desktop_rpc("search", query="secret")["code"] == "unscoped_credential"
     remote.assert_not_called()
+
+
+@pytest.fixture
+def notebook(hermes, remote):
+    second = str(uuid4())
+    item = note(remote, version="v1")
+    catalog = {
+        "collections": [
+            {
+                "id": remote.root,
+                "name": "Default",
+                "kind": "resource",
+                "parent": None,
+                "item_count": 1,
+            },
+            {
+                "id": second,
+                "name": "Other",
+                "kind": "project",
+                "parent": None,
+                "item_count": 0,
+            },
+        ]
+    }
+    remote.tools.return_value = READ | WRITE | {"create_collection", "organize"}
+    remote.return_value = catalog
+    created = str(uuid4())
+
+    def respond(name, args):
+        if name == "list_collections":
+            return catalog
+        if name == "get_item":
+            assert args == {"id": item["id"]}
+            return item
+        if name == "list_collection_items":
+            return {
+                "collection": {"id": args["collection_id"]},
+                "items": [item],
+                "total": 1,
+            }
+        if name == "create_collection":
+            return {**args, "parent": args["parent_id"], "id": created}
+        if name == "capture":
+            return note(
+                remote,
+                id=created,
+                title=args["title"],
+                body=args["text"],
+                collections=[{"id": args["collection_id"]}],
+            )
+        if name == "edit_note":
+            assert args["version"] == item["version"]
+            return {**item, "title": args["title"], "body": args["body"]}
+        if name == "organize":
+            return {"items": [{**item, "collections": [{"id": remote.root}, {"id": second}]}]}
+        if name == "archive":
+            return {"archived": [item["id"]]}
+        raise AssertionError(name)
+
+    remote.side_effect = respond
+    return SimpleNamespace(
+        item=item, second=second, created=created, catalog=catalog, respond=respond
+    )
+
+
+def test_notebook_catalog_and_selected_browsing(desktop_rpc, remote, notebook, hermes):
+    result = desktop_rpc("collections")
+    assert result["default_collection_id"] == remote.root
+    assert len(result["collections"]) == 2
+    assert all(result["capabilities"].values())
+    assert desktop_rpc("list", collection_id=notebook.second)["items"] == []
+    remote.assert_called_with(
+        "list_collection_items", {"collection_id": notebook.second, "offset": 0, "limit": 10}
+    )
+    assert desktop_rpc("stats", collection_id=notebook.second)["remote_organized_items"] == 1
+    assert desktop_rpc("list", collection_id="bad")["code"] == "invalid_arguments"
+    assert desktop_rpc("list", collection_id=str(uuid4()))["code"] == "collection_mismatch"
+    assert desktop_rpc("stats", collection_id=str(uuid4()))["code"] == "collection_mismatch"
+    details = desktop_rpc("detail", id=notebook.item["id"])
+    assert details["editable"] and details["version"] == "v1"
+    assert details["collections"] == [remote.root]
+    hermes.env["BRAINBRO_MODE"] = "recall-only"
+    assert not any(desktop_rpc("collections")["capabilities"].values())
+
+
+def test_notebook_explicit_writes_and_receipts(desktop_rpc, notebook, remote, queued_store):
+    def manage(action, **params):
+        return desktop_rpc("manage", action=action, **params)
+
+    assert manage("create_collection", parent_id=notebook.second, name=" New ", kind="area") == {
+        "success": True,
+        "id": notebook.created,
+    }
+    remote.assert_called_with(
+        "create_collection", {"parent_id": notebook.second, "name": "New", "kind": "area"}
+    )
+    operation = str(uuid4())
+    assert manage(
+        "create_note",
+        title="A new note",
+        body="**Markdown**",
+        collection_id=notebook.second,
+        operation_id=operation,
+    ) == {"success": True, "id": notebook.created}
+    remote.assert_called_with(
+        "capture",
+        {
+            "kind": "note",
+            "title": "A new note",
+            "text": "**Markdown**",
+            "collection_id": notebook.second,
+            "idempotency_key": operation,
+        },
+    )
+    item = {"id": notebook.item["id"], "version": "v1"}
+    assert manage("edit_note", **item, title="Edited", body="")["success"]
+    remote.assert_called_with("edit_note", {**item, "title": "Edited", "body": ""})
+    assert manage("organize_note", **item, collection_id=notebook.second)["success"]
+    assert manage("archive_note", **item, confirm=True)["success"]
+    remote.assert_called_with("archive", {"item_ids": [item["id"]]})
+    assert queued_store.sync_status()["pending"] == 1
+
+
+def test_notebook_rejects_untrusted_operations(desktop_rpc, notebook, remote, hermes):
+    def manage(action, **params):
+        return desktop_rpc("manage", action=action, **params)
+
+    assert manage("delete")["code"] == "invalid_arguments"
+    assert manage(None)["code"] == "invalid_arguments"
+    assert manage("create_note", profile="beta")["code"] == "profile_scope"
+    assert manage("create_collection", parent_id=str(uuid4()), name="x")["code"] == (
+        "collection_mismatch"
+    )
+    assert manage("create_collection", parent_id="bad", name="x")["code"] == "invalid_arguments"
+    assert (
+        manage("create_collection", parent_id=remote.root, name=" ")["code"] == "invalid_arguments"
+    )
+    assert (
+        manage("create_collection", parent_id=remote.root, name="x", kind="invalid")["code"]
+        == "invalid_arguments"
+    )
+    item = {"id": notebook.item["id"], "version": "v1"}
+    assert manage("archive_note", **item)["code"] == "confirmation_required"
+    assert manage("edit_note", id=item["id"], version="stale", title="x", body="x")["code"] == (
+        "version_conflict"
+    )
+    notebook.item["published_at"] = "now"
+    assert manage("archive_note", **item, confirm=True)["code"] == "reconciliation_required"
+    notebook.item["published_at"] = None
+    notebook.item["collections"].append({"id": str(uuid4())})
+    assert manage("edit_note", **item, title="x", body="x")["code"] == "reconciliation_required"
+    remote.tools.return_value = READ
+    assert manage("create_note")["code"] == "permission_denied"
+    hermes.env["BRAINBRO_MODE"] = "recall-only"
+    assert manage("create_note")["code"] == "recall_only"
+    assert all(call.args[0] in {"list_collections", "get_item"} for call in remote.call_args_list)
+
+
+def test_notebook_rejects_blocked_or_changed_profile(
+    desktop_rpc, notebook, queued_store, remote, hermes
+):
+    def rotate(name, args):
+        result = notebook.respond(name, args)
+        hermes.env["BRAINBRO_API_TOKEN"] = "new-token"
+        return result
+
+    remote.side_effect = rotate
+    assert desktop_rpc("manage", action="create_note")["code"] == "configuration_changed"
+    assert desktop_rpc("collections", profile="other")["code"] == "profile_scope"
+    queued_store.block_recall()
+    assert desktop_rpc("collections")["code"] == "recall_blocked"
+    assert desktop_rpc("manage", action="create_note")["code"] == "recall_blocked"
+
+
+@pytest.mark.parametrize(
+    ("action", "params", "tool", "receipt"),
+    [
+        ("create_collection", {"name": "New", "kind": "area"}, "create_collection", {}),
+        ("create_note", {"title": "New", "body": "Body"}, "capture", {}),
+        ("edit_note", {"title": "New", "body": "Body"}, "edit_note", {}),
+        ("organize_note", {}, "organize", {"items": []}),
+        ("archive_note", {"confirm": True}, "archive", {"archived": []}),
+    ],
+)
+def test_notebook_never_claims_success_without_receipt(
+    desktop_rpc, notebook, remote, action, params, tool, receipt
+):
+    def respond(name, args):
+        return receipt if name == tool else notebook.respond(name, args)
+
+    remote.side_effect = respond
+    result = desktop_rpc(
+        "manage",
+        action=action,
+        collection_id=notebook.second,
+        parent_id=remote.root,
+        operation_id=str(uuid4()),
+        id=notebook.item["id"],
+        version="v1",
+        **params,
+    )
+    assert not result["success"] and result["code"] == "invalid_response"
+
+
+def _manual_capture_params(notebook):
+    return {
+        "action": "create_note",
+        "title": "Private manual title",
+        "body": "Private manual Markdown body",
+        "collection_id": notebook.second,
+        "operation_id": str(uuid4()),
+    }
+
+
+def test_manual_capture_retry_reuses_original_key(desktop_rpc, notebook, remote, hermes):
+    params = _manual_capture_params(notebook)
+    attempts = []
+
+    def respond(name, args):
+        result = notebook.respond(name, args)
+        if name == "capture":
+            attempts.append(args.copy())
+            if len(attempts) == 1:
+                raise BrainBroError("Lost response", code=ErrorCode.CONNECTION_FAILED)
+        return result
+
+    remote.side_effect = respond
+    assert desktop_rpc("manage", **params)["code"] == "connection_failed"
+    # A new RPC constructs a new store. The same credential can retry the key.
+    assert desktop_rpc("manage", **params) == {"success": True, "id": notebook.created}
+    assert len(attempts) == 2 and attempts[0] == attempts[1]
+    assert attempts[0]["idempotency_key"] == params["operation_id"]
+    journal = hermes.home / "brainbro-memory" / "manual-captures.db"
+    assert journal.stat().st_mode & 0o077 == 0
+    data = journal.read_bytes()
+    for value in (hermes.env["BRAINBRO_API_TOKEN"], params["title"], params["body"]):
+        assert value.encode() not in data
+
+
+@pytest.mark.parametrize(
+    "change",
+    ["token", "endpoint", "default_and_token", "title", "body", "destination", "expired", "clock"],
+)
+def test_manual_capture_refuses_unsafe_retry(desktop_rpc, notebook, remote, hermes, change):
+    params = _manual_capture_params(notebook)
+
+    def respond(name, args):
+        result = notebook.respond(name, args)
+        if name == "capture":
+            raise BrainBroError("Lost response", code=ErrorCode.CONNECTION_FAILED)
+        return result
+
+    remote.side_effect = respond
+    assert desktop_rpc("manage", **params)["code"] == "connection_failed"
+    remote.side_effect = notebook.respond
+    match change:
+        case "token":
+            hermes.env["BRAINBRO_API_TOKEN"] = "rotated-token"
+        case "endpoint":
+            hermes.env["BRAINBRO_MCP_URL"] = "https://replacement.example.invalid/api/mcp"
+        case "default_and_token":
+            hermes.env["BRAINBRO_DEFAULT_COLLECTION_ID"] = notebook.second
+            hermes.env["BRAINBRO_API_TOKEN"] = "rotated-token"
+        case "title" | "body":
+            params[change] = "Changed draft"
+        case "destination":
+            params["collection_id"] = remote.root
+        case "expired" | "clock":
+            journal = hermes.home / "brainbro-memory" / "manual-captures.db"
+            started = time.time() - 24 * 3600 if change == "expired" else time.time() + 60
+            with sqlite3.connect(journal) as db:
+                db.execute("UPDATE capture_attempt SET started=?", (started,))
+
+    result = desktop_rpc("manage", **params)
+    assert not result["success"] and result["code"] == "reconciliation_required"
+    assert len([entry for entry in remote.call_args_list if entry.args[0] == "capture"]) == 1
+    assert "rotated-token" not in str(result)
+
+
+def test_manual_capture_requires_private_journal(
+    desktop_rpc, notebook, remote, hermes, queued_store
+):
+    path = hermes.home / "brainbro-memory" / "manual-captures.db"
+    path.symlink_to(hermes.home / "unrelated")
+    result = desktop_rpc("manage", **_manual_capture_params(notebook))
+    assert result["code"] == "local_state_unavailable"
+    assert not any(entry.args[0] == "capture" for entry in remote.call_args_list)

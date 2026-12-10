@@ -37,7 +37,13 @@ and endpoints with private hostnames out of reports.
 - Desktop searches the selected agent's token-authorized collections over Hermes'
   authenticated plugin RPC. It receives matching excerpts in memory and does
   not store them or receive the token. Anyone authorized to use that agent's
-  plugin RPC can search all collections authorized for that profile.
+  plugin RPC can search all collections authorized for that profile. Explicit
+  notebook mutations require read-write mode, a verified profile and the
+  relevant MCP tool. Manual mutations use a selected authorized destination;
+  editing uses the last read version and archiving requires confirmation.
+  The panel does not modify public notes or notes shared outside token reach.
+  Archival and organization have no atomic version precondition in BrainBro;
+  a concurrent change between preflight and the write remains possible.
 
 A preallocated private recall guard is marked dirty before local remove/replace commits. If a mutation cannot be recorded, the guard remains dirty across restart and Desktop; external recall fails closed. Only an offline host administrator may clear the guard after manual reconciliation and an empty queue. A total filesystem failure, a crash before Hermes invokes the mutation hook, or loss/restoration of local state requires independent reconciliation. Native settings require a different token for a changed endpoint and write .env with mode 0600; direct CLI/file edits remain administrator-owned. Tombstones suppress exact
-managed note UUIDs (including renamed or restored items), not independent copies or direct BrainBro access. Legacy state requires explicit reconciliation. The official capture key expires after 24 hours per connection; the plugin stops uncertain retries after 23 hours or a credential change. Updates are version-checked and partial; archive has no atomic version precondition, so an edit or collection-sharing change between preflight and archive cannot be ruled out. Never assume an inaccessible note proves archival after a lost response.
+managed note UUIDs (including renamed or restored items), not independent copies or direct BrainBro access. Legacy state requires explicit reconciliation. The official capture key expires after 24 hours per connection; the plugin stops uncertain retries after 23 hours or a credential change. Manual captures also bind their operation UUID to fingerprints of the original endpoint, credential and payload in a private profile-wide journal; a different default collection cannot bypass this binding. The journal contains no raw token or note body. Back it up with the profile, and reconcile outstanding drafts if the journal is lost or restored. Updates are version-checked and partial; archive has no atomic version precondition, so an edit or collection-sharing change between preflight and archive cannot be ruled out. Never assume an inaccessible note proves archival after a lost response.

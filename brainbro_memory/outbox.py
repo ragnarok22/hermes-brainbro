@@ -225,9 +225,9 @@ class Outbox:
             self._set_guard(descriptor, b"0")
 
     @contextmanager
-    def transaction(self):
+    def transaction(self, *, path=None):
         try:
-            db = sqlite3.connect(self.path, timeout=3, isolation_level=None)
+            db = sqlite3.connect(path or self.path, timeout=3, isolation_level=None)
             try:
                 db.execute("PRAGMA secure_delete=ON")
                 db.execute("BEGIN IMMEDIATE")
@@ -329,6 +329,42 @@ class Outbox:
                 for note, identities in zip(notes, fingerprints, strict=True)
                 if not hidden.intersection(identities)
             ]
+
+    def begin_manual_capture(self, settings, arguments):
+        """Bind explicit capture retries to their first connection and payload.
+
+        Use a profile-wide journal, not the default collection's queue database:
+        a changed endpoint or default must not make an old operation look new.
+        Keep only fingerprints and timestamps, never raw credentials or notes.
+        """
+        path = self.path.parent / "manual-captures.db"
+        os.close(open_private(path))
+        operation = arguments["idempotency_key"]
+        credential = fingerprint(json.dumps([settings.url, settings.token]))
+        payload = fingerprint(json.dumps(arguments, sort_keys=True))
+        with self.transaction(path=path) as db:
+            db.execute(
+                "CREATE TABLE IF NOT EXISTS capture_attempt "
+                "(operation TEXT PRIMARY KEY, credential TEXT NOT NULL, "
+                "payload TEXT NOT NULL, started REAL NOT NULL)"
+            )
+            existing = db.execute(
+                "SELECT credential, payload, started FROM capture_attempt WHERE operation=?",
+                (operation,),
+            ).fetchone()
+            now = time.time()
+            if existing is None:
+                db.execute(
+                    "INSERT INTO capture_attempt VALUES (?, ?, ?, ?)",
+                    (operation, credential, payload, now),
+                )
+                return
+            old_credential, old_payload, started = existing
+            age = now - started
+            # BrainBro's 24-hour receipts are per connection. Retain bindings
+            # even after success or expiry, so a stale UUID cannot start over.
+            if old_credential != credential or old_payload != payload or not 0 <= age < 23 * 3600:
+                raise reconciliation()
 
     def begin_attempt(self, operation, credential, plan):
         """Commit intent before sending a mutating request; retain it across restarts."""

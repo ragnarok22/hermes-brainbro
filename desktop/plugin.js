@@ -8,18 +8,17 @@ import {
 
 // src/app.tsx
 import {
-  Badge,
   Button as Button3,
   Codicon,
   gatewayActivationEpoch as gatewayActivationEpoch3,
   host as host2,
-  Input,
+  Input as Input2,
   ScrollArea,
   useGatewayActivationEpoch
 } from "@hermes/plugin-sdk";
 import React, {
   useEffect,
-  useId as useId2,
+  useId as useId3,
   useRef as useRef3,
   useState as useState3
 } from "react";
@@ -82,9 +81,11 @@ function agentGroups(routes, metadata) {
 // src/browser.tsx
 import {
   Button,
-  gatewayActivationEpoch
+  ConfirmDialog,
+  gatewayActivationEpoch,
+  Input
 } from "@hermes/plugin-sdk";
-import { useRef, useState } from "react";
+import { useId, useRef, useState } from "react";
 
 // src/react-hooks.ts
 import { useLayoutEffect } from "react";
@@ -120,17 +121,76 @@ function safeNoteUrl(note) {
   }
   return void 0;
 }
+function collectionLabel(collection, collections) {
+  const names = [collection.name];
+  let parent = collection.parent;
+  const seen = /* @__PURE__ */ new Set([collection.id]);
+  while (parent && !seen.has(parent)) {
+    seen.add(parent);
+    const item = collections.find((candidate) => candidate.id === parent);
+    if (!item) break;
+    names.unshift(item.name);
+    parent = item.parent;
+  }
+  return names.join(" / ");
+}
+function CollectionOptions({ catalog }) {
+  return /* @__PURE__ */ jsx(Fragment, { children: catalog.collections.map((collection) => /* @__PURE__ */ jsxs("option", { value: collection.id, children: [
+    collectionLabel(collection, catalog.collections),
+    collection.id === catalog.default_collection_id ? " (default)" : ""
+  ] }, collection.id)) });
+}
+function readFailure(code) {
+  switch (code) {
+    case "unsupported_feature":
+      return "This BrainBro server does not yet support collection browsing.";
+    case "recall_blocked":
+      return "Recall is blocked. Ask the agent administrator to reconcile memory.";
+    default:
+      return failure(code);
+  }
+}
+function failure(code) {
+  switch (code) {
+    case "version_conflict":
+    case "tool_refused":
+      return "BrainBro refused the action. Reload the note or collection and check for changes before trying again.";
+    case "permission_denied":
+    case "recall_only":
+      return "This agent does not have permission to make that change.";
+    case "recall_blocked":
+    case "reconciliation_required":
+      return "Recall is blocked or the note requires reconciliation. Check the agent\u2019s memory state.";
+    case "configuration_changed":
+      return "The agent configuration changed. Reload the agent before continuing.";
+    case "collection_mismatch":
+      return "The collection is no longer accessible. Reload collections.";
+    default:
+      return "Could not verify the request. Check BrainBro before retrying.";
+  }
+}
 function CollectionBrowser({
   route,
   epoch,
   openNote
 }) {
+  const collectionNameId = useId();
+  const noteTitleId = useId();
   const active = useRef(false);
+  const busy = useRef(false);
   const [page, setPage] = useState(null);
   const [offset, setOffset] = useState(0);
   const [detail, setDetail] = useState(null);
   const [count, setCount] = useState(null);
+  const [catalog, setCatalog] = useState(null);
+  const [selected, setSelected] = useState("");
+  const [editor, setEditor] = useState(null);
+  const [collectionName, setCollectionName] = useState("");
+  const [collectionKind, setCollectionKind] = useState("resource");
+  const [organizeTo, setOrganizeTo] = useState("");
+  const [archiveOpen, setArchiveOpen] = useState(false);
   const [error, setError] = useState("");
+  const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   useLayoutEffect(() => {
     active.current = true;
@@ -139,36 +199,195 @@ function CollectionBrowser({
     };
   }, []);
   const current = () => active.current && epoch === gatewayActivationEpoch();
+  const can = (action) => catalog?.capabilities[action] === true;
+  const paramsFor = (params) => selected ? { ...params, collection_id: selected } : params;
+  function clearNotes() {
+    setPage(null);
+    setDetail(null);
+    setCount(null);
+    setOffset(0);
+    setEditor(null);
+    setOrganizeTo("");
+    setArchiveOpen(false);
+  }
+  function acceptCatalog(next) {
+    setCatalog(next);
+    setSelected(
+      (previous) => next.collections.some((collection) => collection.id === previous) ? previous : next.default_collection_id
+    );
+  }
+  function prepareRead(method) {
+    switch (method) {
+      case "collections":
+        setCatalog(null);
+        clearNotes();
+        return;
+      case "list":
+        setPage(null);
+        setDetail(null);
+        setEditor(null);
+        return;
+      case "detail":
+        setDetail(null);
+        setEditor(null);
+        setOrganizeTo("");
+        return;
+      case "stats":
+        setCount(null);
+    }
+  }
+  function applyReadResult(method, result, params) {
+    switch (method) {
+      case "collections":
+        if (!("capabilities" in result)) return;
+        acceptCatalog(result);
+        return;
+      case "list":
+        if (!("items" in result)) return;
+        setPage(result);
+        setOffset(Number(params.offset ?? 0));
+        return;
+      case "stats":
+        if (!("remote_organized_items" in result)) return;
+        setCount(result.remote_organized_items);
+        return;
+      case "detail":
+        if (!("body" in result)) return;
+        setDetail(result);
+    }
+  }
   async function run(method, params) {
-    if (pending || !current()) return;
+    if (busy.current || !current()) return;
+    busy.current = true;
     setPending(true);
     setError("");
-    if (method === "list") {
-      setPage(null);
-      setDetail(null);
-    }
-    if (method === "detail") setDetail(null);
-    if (method === "stats") setCount(null);
+    setNotice("");
+    prepareRead(method);
     try {
       const result = await requestAgent(route, method, params, current);
       if (!result || !current()) return;
       if (!result.success) {
-        setError(
-          result.code === "unsupported_feature" ? "This BrainBro server does not yet support collection browsing." : result.code === "recall_blocked" ? "Recall is blocked. Ask the agent administrator to reconcile memory." : "Could not complete the request. Check the selected agent and connection."
-        );
-      } else if ("items" in result) {
-        setPage(result);
-        setOffset(Number(params.offset ?? 0));
-      } else if ("remote_organized_items" in result) {
-        setCount(result.remote_organized_items);
-      } else {
-        setDetail(result);
+        setError(readFailure(result.code));
+        return;
       }
+      applyReadResult(method, result, params);
     } catch {
       if (current())
         setError("Collection browsing is unavailable on this agent.");
     } finally {
-      setPending(false);
+      busy.current = false;
+      if (active.current) setPending(false);
+    }
+  }
+  async function refreshCatalogAfterWrite() {
+    try {
+      const next = await requestAgent(
+        route,
+        "collections",
+        {},
+        current
+      );
+      if (!current()) return;
+      if (!next?.success) {
+        setCatalog(null);
+        return;
+      }
+      acceptCatalog(next);
+    } catch {
+      if (current()) setCatalog(null);
+    }
+  }
+  async function mutate(action, params) {
+    if (!can(action) || busy.current || !current()) return false;
+    busy.current = true;
+    setPending(true);
+    setError("");
+    setNotice("");
+    try {
+      const result = await requestAgent(
+        route,
+        "manage",
+        { action, ...params },
+        current
+      );
+      if (!result || !current()) return false;
+      if (!result.success) {
+        setError(failure(result.code));
+        return false;
+      }
+      clearNotes();
+      setCollectionName("");
+      setNotice(action === "archive_note" ? "Note archived." : "Changes saved.");
+      await refreshCatalogAfterWrite();
+      return true;
+    } catch {
+      if (current())
+        setError(
+          "The action could not be verified. Check BrainBro before retrying."
+        );
+      return false;
+    } finally {
+      busy.current = false;
+      if (active.current) setPending(false);
+    }
+  }
+  function newNote() {
+    if (!selected || !can("create_note")) return;
+    setDetail(null);
+    setEditor({
+      type: "new",
+      title: "",
+      body: "",
+      destination: selected,
+      operationId: crypto.randomUUID(),
+      started: Date.now()
+    });
+  }
+  function editNote() {
+    if (!detail?.editable || !detail.version || !can("edit_note")) return;
+    setEditor({
+      type: "edit",
+      title: detail.title,
+      body: detail.body,
+      destination: "",
+      operationId: "",
+      started: 0
+    });
+  }
+  function saveNewNote(draft) {
+    if (!draft.body.trim() || !draft.destination) return;
+    const now = Date.now();
+    if (now < draft.started || now - draft.started >= 23 * 60 * 60 * 1e3) {
+      setError(
+        "The capture retry window expired. Check BrainBro before creating a new draft."
+      );
+      return;
+    }
+    void mutate("create_note", {
+      title: draft.title,
+      body: draft.body,
+      collection_id: draft.destination,
+      operation_id: draft.operationId
+    });
+  }
+  function saveExistingNote(draft) {
+    if (!detail?.version || !detail.editable) return;
+    void mutate("edit_note", {
+      id: detail.id,
+      version: detail.version,
+      title: draft.title,
+      body: draft.body
+    });
+  }
+  function saveNote(event) {
+    event.preventDefault();
+    if (!editor?.title.trim()) return;
+    switch (editor.type) {
+      case "new":
+        saveNewNote(editor);
+        return;
+      case "edit":
+        saveExistingNote(editor);
     }
   }
   async function open() {
@@ -185,39 +404,253 @@ function CollectionBrowser({
       if (current()) setError("Could not open the note.");
     }
   }
-  return /* @__PURE__ */ jsxs("section", { className: "bb-notebook-state", "aria-label": "Browse collection", children: [
-    /* @__PURE__ */ jsx("h2", { children: "Collection" }),
-    /* @__PURE__ */ jsx("p", { children: "Browse saved notes without changing memory." }),
-    /* @__PURE__ */ jsxs("div", { className: "bb-notebook-diagnostic-actions", children: [
-      /* @__PURE__ */ jsx(
+  function renderNoteActions() {
+    if (!detail?.editable || !detail.version || !catalog) return null;
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      can("edit_note") ? /* @__PURE__ */ jsx(
         Button,
         {
           type: "button",
           variant: "outline",
-          disabled: pending,
-          onClick: () => void run("list", { offset: 0, limit: 10 }),
-          children: "Browse collection"
+          disabled: pending || !!editor,
+          onClick: editNote,
+          children: "Edit note"
         }
-      ),
-      /* @__PURE__ */ jsx(
+      ) : null,
+      can("organize_note") ? /* @__PURE__ */ jsxs("div", { className: "bb-notebook-editor", children: [
+        /* @__PURE__ */ jsxs("label", { className: "bb-notebook-picker", children: [
+          /* @__PURE__ */ jsx("span", { children: "Add to collection" }),
+          /* @__PURE__ */ jsxs(
+            "select",
+            {
+              value: organizeTo,
+              disabled: pending,
+              onChange: (event) => setOrganizeTo(event.target.value),
+              children: [
+                /* @__PURE__ */ jsx("option", { value: "", children: "Choose collection" }),
+                catalog.collections.filter((item) => !detail.collections.includes(item.id)).map((item) => /* @__PURE__ */ jsx("option", { value: item.id, children: collectionLabel(item, catalog.collections) }, item.id))
+              ]
+            }
+          )
+        ] }),
+        /* @__PURE__ */ jsx(
+          Button,
+          {
+            type: "button",
+            disabled: pending || !organizeTo,
+            onClick: () => void mutate("organize_note", {
+              id: detail.id,
+              version: detail.version,
+              collection_id: organizeTo
+            }),
+            children: "Add to collection"
+          }
+        )
+      ] }) : null,
+      can("archive_note") ? /* @__PURE__ */ jsx(
         Button,
         {
           type: "button",
           variant: "outline",
           disabled: pending,
-          onClick: () => void run("stats", {}),
-          children: "Load statistics"
+          onClick: () => setArchiveOpen(true),
+          children: "Archive note"
+        }
+      ) : null,
+      archiveOpen ? /* @__PURE__ */ jsx(
+        ConfirmDialog,
+        {
+          open: archiveOpen,
+          title: "Archive this note?",
+          description: "The note will leave its collections. This does not delete Hermes native memory.",
+          confirmLabel: "Archive",
+          onClose: () => setArchiveOpen(false),
+          onConfirm: async () => {
+            await mutate("archive_note", {
+              id: detail.id,
+              version: detail.version,
+              confirm: true
+            });
+            setArchiveOpen(false);
+          }
+        }
+      ) : null
+    ] });
+  }
+  function renderDetail() {
+    if (!detail) return null;
+    return /* @__PURE__ */ jsxs("article", { className: "bb-notebook-note", "aria-label": "Note detail", children: [
+      /* @__PURE__ */ jsx("h3", { children: detail.title || "Untitled note" }),
+      /* @__PURE__ */ jsx("p", { className: "bb-notebook-excerpt", children: detail.body }),
+      detail.truncated ? /* @__PURE__ */ jsx("p", { children: "Note exceeds the display limit. Open BrainBro for the full text." }) : null,
+      renderNoteActions(),
+      openNote ? /* @__PURE__ */ jsx(Button, { type: "button", variant: "outline", onClick: () => void open(), children: "Open in BrainBro" }) : null,
+      /* @__PURE__ */ jsx(
+        Button,
+        {
+          type: "button",
+          variant: "ghost",
+          disabled: pending,
+          onClick: () => {
+            setDetail(null);
+            setEditor(null);
+          },
+          children: "Close note"
         }
       )
-    ] }),
-    count !== null ? /* @__PURE__ */ jsxs("p", { children: [
-      "Organized items on server: ",
-      count,
-      " (before local suppression)"
-    ] }) : null,
-    pending ? /* @__PURE__ */ jsx("p", { role: "status", children: "Loading collection\u2026" }) : null,
-    error ? /* @__PURE__ */ jsx("p", { role: "alert", children: error }) : null,
-    page ? /* @__PURE__ */ jsxs(Fragment, { children: [
+    ] });
+  }
+  function renderCollectionControls() {
+    if (!catalog) return null;
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
+      /* @__PURE__ */ jsxs("label", { className: "bb-notebook-picker bb-notebook-field", children: [
+        /* @__PURE__ */ jsx("span", { children: "Collection" }),
+        /* @__PURE__ */ jsx(
+          "select",
+          {
+            value: selected,
+            disabled: pending,
+            onChange: (event) => {
+              setSelected(event.target.value);
+              clearNotes();
+              setError("");
+              setNotice("");
+            },
+            children: /* @__PURE__ */ jsx(CollectionOptions, { catalog })
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsx("p", { children: "Manual changes affect BrainBro notes, not Hermes native memory." }),
+      !Object.values(catalog.capabilities).some(Boolean) ? /* @__PURE__ */ jsx("p", { children: "This agent is read only. Enable read-write and check its token to manage notes." }) : null,
+      can("create_note") ? /* @__PURE__ */ jsx(
+        Button,
+        {
+          type: "button",
+          disabled: pending || !selected,
+          onClick: newNote,
+          children: "New note"
+        }
+      ) : null,
+      can("create_collection") ? /* @__PURE__ */ jsxs(
+        "form",
+        {
+          className: "bb-notebook-editor",
+          onSubmit: (event) => {
+            event.preventDefault();
+            if (collectionName.trim() && selected)
+              void mutate("create_collection", {
+                parent_id: selected,
+                name: collectionName,
+                kind: collectionKind
+              });
+          },
+          children: [
+            /* @__PURE__ */ jsx("h3", { children: "New subcollection" }),
+            /* @__PURE__ */ jsxs("label", { htmlFor: collectionNameId, children: [
+              "Collection name",
+              /* @__PURE__ */ jsx(
+                Input,
+                {
+                  id: collectionNameId,
+                  value: collectionName,
+                  onChange: (event) => setCollectionName(event.target.value),
+                  required: true,
+                  maxLength: 120,
+                  disabled: pending
+                }
+              )
+            ] }),
+            /* @__PURE__ */ jsxs("label", { className: "bb-notebook-picker", children: [
+              /* @__PURE__ */ jsx("span", { children: "Collection type" }),
+              /* @__PURE__ */ jsxs(
+                "select",
+                {
+                  value: collectionKind,
+                  onChange: (event) => setCollectionKind(event.target.value),
+                  disabled: pending,
+                  children: [
+                    /* @__PURE__ */ jsx("option", { value: "resource", children: "Resource" }),
+                    /* @__PURE__ */ jsx("option", { value: "project", children: "Project" }),
+                    /* @__PURE__ */ jsx("option", { value: "area", children: "Area" })
+                  ]
+                }
+              )
+            ] }),
+            /* @__PURE__ */ jsx(
+              Button,
+              {
+                type: "submit",
+                disabled: pending || !selected || !collectionName.trim(),
+                children: "Create collection"
+              }
+            )
+          ]
+        }
+      ) : null
+    ] });
+  }
+  function renderEditor() {
+    if (!editor || !catalog) return null;
+    return /* @__PURE__ */ jsxs("form", { className: "bb-notebook-editor", onSubmit: saveNote, children: [
+      /* @__PURE__ */ jsx("h3", { children: editor.type === "new" ? "New note" : "Edit note" }),
+      editor.type === "new" ? /* @__PURE__ */ jsxs("label", { className: "bb-notebook-picker", children: [
+        /* @__PURE__ */ jsx("span", { children: "Save to collection" }),
+        /* @__PURE__ */ jsx(
+          "select",
+          {
+            value: editor.destination,
+            disabled: pending,
+            onChange: (event) => setEditor({ ...editor, destination: event.target.value }),
+            children: /* @__PURE__ */ jsx(CollectionOptions, { catalog })
+          }
+        )
+      ] }) : null,
+      /* @__PURE__ */ jsxs("label", { htmlFor: noteTitleId, children: [
+        "Note title",
+        /* @__PURE__ */ jsx(
+          Input,
+          {
+            id: noteTitleId,
+            required: true,
+            maxLength: 500,
+            value: editor.title,
+            disabled: pending,
+            onChange: (event) => setEditor({ ...editor, title: event.target.value })
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxs("label", { children: [
+        "Note body (Markdown)",
+        /* @__PURE__ */ jsx(
+          "textarea",
+          {
+            rows: 8,
+            maxLength: 1e5,
+            required: editor.type === "new",
+            value: editor.body,
+            disabled: pending,
+            onChange: (event) => setEditor({ ...editor, body: event.target.value })
+          }
+        )
+      ] }),
+      /* @__PURE__ */ jsxs("div", { className: "bb-notebook-diagnostic-actions", children: [
+        /* @__PURE__ */ jsx(Button, { type: "submit", disabled: pending || !editor.title.trim(), children: "Save note" }),
+        /* @__PURE__ */ jsx(
+          Button,
+          {
+            type: "button",
+            variant: "ghost",
+            disabled: pending,
+            onClick: () => setEditor(null),
+            children: "Cancel"
+          }
+        )
+      ] })
+    ] });
+  }
+  function renderPage() {
+    if (!page) return null;
+    return /* @__PURE__ */ jsxs(Fragment, { children: [
       /* @__PURE__ */ jsx("ul", { className: "bb-notebook-notes", children: page.items.map((note) => /* @__PURE__ */ jsxs("li", { className: "bb-notebook-note", children: [
         /* @__PURE__ */ jsx("h3", { children: note.title || "Untitled note" }),
         /* @__PURE__ */ jsx("p", { className: "bb-notebook-excerpt", children: note.body }),
@@ -241,10 +674,13 @@ function CollectionBrowser({
             type: "button",
             variant: "outline",
             disabled: pending || offset === 0,
-            onClick: () => void run("list", {
-              offset: Math.max(0, offset - 10),
-              limit: 10
-            }),
+            onClick: () => void run(
+              "list",
+              paramsFor({
+                offset: Math.max(0, offset - 10),
+                limit: 10
+              })
+            ),
             children: "Previous page"
           }
         ),
@@ -254,29 +690,73 @@ function CollectionBrowser({
             type: "button",
             variant: "outline",
             disabled: pending || page.next_offset === null,
-            onClick: () => void run("list", { offset: page.next_offset, limit: 10 }),
+            onClick: () => void run(
+              "list",
+              paramsFor({ offset: page.next_offset, limit: 10 })
+            ),
             children: "Next page"
           }
         )
       ] })
+    ] });
+  }
+  return /* @__PURE__ */ jsxs("section", { className: "bb-notebook-state", "aria-label": "Browse collection", children: [
+    /* @__PURE__ */ jsx("h2", { children: "Collections and notes" }),
+    /* @__PURE__ */ jsx("p", { children: "Browse collections or manage notes when the agent allows writes." }),
+    /* @__PURE__ */ jsxs("div", { className: "bb-notebook-diagnostic-actions", children: [
+      /* @__PURE__ */ jsx(
+        Button,
+        {
+          type: "button",
+          variant: "outline",
+          disabled: pending,
+          onClick: () => void run("collections", {}),
+          children: catalog ? "Reload collections" : "Load collections"
+        }
+      ),
+      /* @__PURE__ */ jsx(
+        Button,
+        {
+          type: "button",
+          variant: "outline",
+          disabled: pending,
+          onClick: () => void run("list", paramsFor({ offset: 0, limit: 10 })),
+          children: "Browse collection"
+        }
+      ),
+      /* @__PURE__ */ jsx(
+        Button,
+        {
+          type: "button",
+          variant: "outline",
+          disabled: pending,
+          onClick: () => void run("stats", paramsFor({})),
+          children: "Load statistics"
+        }
+      )
+    ] }),
+    renderCollectionControls(),
+    count !== null ? /* @__PURE__ */ jsxs("p", { children: [
+      "Organized items on server: ",
+      count,
+      " (before local suppression)"
     ] }) : null,
-    detail ? /* @__PURE__ */ jsxs("article", { className: "bb-notebook-note", "aria-label": "Note detail", children: [
-      /* @__PURE__ */ jsx("h3", { children: detail.title || "Untitled note" }),
-      /* @__PURE__ */ jsx("p", { className: "bb-notebook-excerpt", children: detail.body }),
-      detail.truncated ? /* @__PURE__ */ jsx("p", { children: "Note exceeds the display limit. Open BrainBro for the full text." }) : null,
-      openNote ? /* @__PURE__ */ jsx(Button, { type: "button", variant: "outline", onClick: () => void open(), children: "Open in BrainBro" }) : null,
-      /* @__PURE__ */ jsx(Button, { type: "button", variant: "ghost", onClick: () => setDetail(null), children: "Close note" })
-    ] }) : null
+    pending ? /* @__PURE__ */ jsx("p", { role: "status", children: "Loading collection\u2026" }) : null,
+    error ? /* @__PURE__ */ jsx("p", { role: "alert", children: error }) : null,
+    notice ? /* @__PURE__ */ jsx("p", { role: "status", children: notice }) : null,
+    renderEditor(),
+    renderPage(),
+    renderDetail()
   ] });
 }
 
 // src/diagnostics.tsx
 import {
   Button as Button2,
-  ConfirmDialog,
+  ConfirmDialog as ConfirmDialog2,
   gatewayActivationEpoch as gatewayActivationEpoch2
 } from "@hermes/plugin-sdk";
-import { useId, useRef as useRef2, useState as useState2 } from "react";
+import { useId as useId2, useRef as useRef2, useState as useState2 } from "react";
 import { jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
 var errors = {
   profile_scope: "Could not verify this agent. Reload the agent list and try again.",
@@ -303,7 +783,7 @@ function Diagnostics({
   epoch,
   label
 }) {
-  const headingId = useId();
+  const headingId = useId2();
   const active = useRef2(false);
   const [connection, setConnection] = useState2(null);
   const [sync, setSync] = useState2(null);
@@ -457,7 +937,7 @@ function Diagnostics({
       feedback ? /* @__PURE__ */ jsx2("p", { role: feedback.error ? "alert" : "status", children: feedback.text }) : null
     ] }),
     confirm ? /* @__PURE__ */ jsx2(
-      ConfirmDialog,
+      ConfirmDialog2,
       {
         open: true,
         onClose: () => setConfirm(false),
@@ -816,6 +1296,34 @@ var notebookStyles = `
 
   .bb-notebook-note button { margin-top: .375rem; }
 
+  .bb-notebook-field { margin-block: 1rem; }
+  .bb-notebook-editor {
+    display: grid;
+    gap: .625rem;
+    margin-block: 1rem;
+    padding: .875rem;
+    border: 1px solid var(--bb-rule);
+    border-radius: .5rem;
+  }
+  .bb-notebook-editor h3 { font-weight: 600; font-size: .875rem; margin: 0; }
+  .bb-notebook-editor label:not(.bb-notebook-picker) {
+    display: grid;
+    gap: .25rem;
+    font-size: .875rem;
+  }
+  .bb-notebook-editor textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 8rem;
+    padding: .625rem;
+    color: var(--bb-ink);
+    background: var(--ui-bg-elevated, var(--background));
+    border: 1px solid var(--bb-rule);
+    border-radius: .5rem;
+    font: inherit;
+  }
+  .bb-notebook-editor select { max-width: 100%; }
+
   @container (max-width: 28rem) {
     .bb-notebook-agents { width: 100%; }
     .bb-notebook-picker { flex: 1; }
@@ -903,8 +1411,7 @@ function Notebook({
     /* @__PURE__ */ jsxs3("header", { className: "bb-notebook-bar", children: [
       /* @__PURE__ */ jsxs3("div", { className: "bb-notebook-brand", children: [
         /* @__PURE__ */ jsx3(Codicon, { name: "notebook", size: 18 }),
-        /* @__PURE__ */ jsx3("strong", { children: "BrainBro" }),
-        view === "notes" ? /* @__PURE__ */ jsx3(Badge, { variant: "outline", children: "Notes are read only" }) : null
+        /* @__PURE__ */ jsx3("strong", { children: "BrainBro" })
       ] }),
       /* @__PURE__ */ jsxs3("div", { className: "bb-notebook-agents", children: [
         /* @__PURE__ */ jsxs3("label", { className: "bb-notebook-picker", children: [
@@ -972,8 +1479,8 @@ function Search({
   reload,
   openNote
 }) {
-  const queryId = useId2();
-  const hintId = useId2();
+  const queryId = useId3();
+  const hintId = useId3();
   const [query, setQuery] = useState3("");
   const [state, setState] = useState3({ type: "ready" });
   const active = useRef3(false);
@@ -1002,7 +1509,7 @@ function Search({
         /* @__PURE__ */ jsx3("label", { htmlFor: queryId, children: "Search notes" }),
         /* @__PURE__ */ jsxs3("div", { className: "bb-notebook-controls", children: [
           /* @__PURE__ */ jsx3(
-            Input,
+            Input2,
             {
               id: queryId,
               type: "search",
@@ -1029,7 +1536,7 @@ function Search({
           )
         ] }),
         /* @__PURE__ */ jsx3("p", { id: hintId, className: "bb-notebook-hint", children: label ? /* @__PURE__ */ jsxs3(Fragment2, { children: [
-          "Collection for ",
+          "Authorized collections for ",
           /* @__PURE__ */ jsx3("strong", { children: label })
         ] }) : guidance })
       ] })
@@ -1069,7 +1576,7 @@ function SearchFeedback({
   ] });
 }
 function NoteResult({ note }) {
-  const excerptId = useId2();
+  const excerptId = useId3();
   const [expanded, setExpanded] = useState3(false);
   const title = note.title.trim() || "Untitled note";
   const excerpt = note.body.trim();

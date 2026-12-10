@@ -188,12 +188,15 @@ class MemoryStore:
         url = urlunsplit((endpoint.scheme, endpoint.netloc, f"/notes/{note_id}", "", ""))
         return {"id": note_id, "title": title, "body": body, "url": url}
 
-    def browse(self, *, offset, limit):
+    def browse(self, *, offset, limit, collection_id=None):
         self.outbox.ensure_recall()
         scope, _ = self.api.verify()
-        items, total = self.api.page(offset, limit)
+        selected = collection_id or self.settings.collection_id
+        if selected not in scope:
+            raise BrainBroError("Collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH)
+        items, total = self.api.page(offset, limit, selected)
         notes = [
-            self._note(item, "excerpt") for item in items if self.api.visible_note(item, scope)
+            self._note(item, "excerpt") for item in items if self.api.visible_note(item, {selected})
         ]
         next_offset = offset + limit if offset + limit < total else None
         return {"items": self.outbox.filter_visible(notes), "next_offset": next_offset}
@@ -206,12 +209,26 @@ class MemoryStore:
         if not self.outbox.filter_visible([note]):
             raise BrainBroError("This note is suppressed locally.", code=ErrorCode.RECALL_BLOCKED)
         body = note["body"]
-        return {**note, "body": body[:100000], "truncated": len(body) > 100000}
+        version = item.get("version")
+        members = self.api.member_ids(item)
+        return {
+            **note,
+            "body": body[:100000],
+            "truncated": len(body) > 100000,
+            "version": version if isinstance(version, str) and 1 <= len(version) <= 64 else None,
+            "collections": sorted(members & scope),
+            "editable": (
+                members <= scope and item.get("published_at") is None and len(body) <= 100000
+            ),
+        }
 
-    def stats(self):
+    def stats(self, collection_id=None):
         self.outbox.ensure_recall()
-        self.api.verify()
-        _, count = self.api.page(0, 1)
+        scope, _ = self.api.verify()
+        selected = collection_id or self.settings.collection_id
+        if selected not in scope:
+            raise BrainBroError("Collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH)
+        _, count = self.api.page(0, 1, selected)
         self.outbox.ensure_recall()
         return {"remote_organized_items": count, "pending": self.outbox.pending()}
 

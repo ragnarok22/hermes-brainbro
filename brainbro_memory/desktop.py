@@ -6,6 +6,7 @@ from uuid import UUID
 from hermes_constants import profile_name_for_home
 
 from .client import BrainBroClient, BrainBroError, ErrorCode
+from .management import NotebookError, NotebookManager, checked_id
 from .profile import ProfileError, active_profile_home, profile_settings, resolve_profile_settings
 from .store import MemoryStore
 
@@ -66,19 +67,27 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
     except DesktopError as error:
         return _failed(error)
     except BrainBroError as error:
-        if error.code in (ErrorCode.RECALL_BLOCKED, ErrorCode.RECONCILIATION_REQUIRED):
+        return _search_failure(error)
+
+
+def _search_failure(error):
+    match error.code:
+        case ErrorCode.RECALL_BLOCKED | ErrorCode.RECONCILIATION_REQUIRED:
             return _failed(
                 DesktopError("recall_blocked", "Memory requires administrator reconciliation.")
             )
-        if error.code in (
-            ErrorCode.UNSCOPED_CREDENTIAL,
-            ErrorCode.COLLECTION_MISMATCH,
-            ErrorCode.UNSUPPORTED_FEATURE,
+        case (
+            ErrorCode.UNSCOPED_CREDENTIAL
+            | ErrorCode.COLLECTION_MISMATCH
+            | ErrorCode.UNSUPPORTED_FEATURE
         ):
             return _failed(DesktopError(error.code.value, "Check BrainBro collection access."))
-        return _failed(
-            DesktopError("search_failed", "BrainBro search failed. Check the connection and token.")
-        )
+        case _:
+            return _failed(
+                DesktopError(
+                    "search_failed", "BrainBro search failed. Check the connection and token."
+                )
+            )
 
 
 def status_rpc(params: dict, *, session_id: str | None = None) -> dict:
@@ -151,26 +160,41 @@ def _page(params):
     return {"offset": offset, "limit": limit}
 
 
+def _selected_collection(params):
+    selected = params.get("collection_id")
+    return checked_id(selected) if selected is not None else None
+
+
+def _note_id(params):
+    try:
+        return str(UUID(params.get("id")))
+    except (TypeError, ValueError, AttributeError):
+        raise DesktopError("invalid_arguments", "Choose a valid note ID.") from None
+
+
+def _read_operation(store, params, operation):
+    match operation:
+        case "queue_page":
+            return store.queue_page(**_page(params))
+        case "list":
+            return store.browse(**_page(params), collection_id=_selected_collection(params))
+        case "detail":
+            return store.detail(_note_id(params))
+        case "stats":
+            return store.stats(_selected_collection(params))
+        case _:
+            raise DesktopError("invalid_arguments", "Unknown notebook read operation.")
+
+
 def _read_rpc(params, operation):
     try:
         home, store = _profile_store(params.get("profile"), primary=False)
-        if operation == "queue_page":
-            result = store.queue_page(**_page(params))
-        elif operation == "list":
-            result = store.browse(**_page(params))
-        elif operation == "detail":
-            try:
-                note_id = str(UUID(params.get("id")))
-            except (TypeError, ValueError, AttributeError):
-                raise DesktopError("invalid_arguments", "Choose a valid note ID.") from None
-            result = store.detail(note_id)
-        else:
-            result = store.stats()
+        result = _read_operation(store, params, operation)
         # Refuse results if an administrator changed the profile during the request.
         _assert_current(home, store)
         return {"success": True, **result}
-    except DesktopError as error:
-        return _failed(error)
+    except (DesktopError, NotebookError) as error:
+        return {"success": False, "code": error.code, "error": str(error)}
     except BrainBroError as error:
         return _failed(
             DesktopError(
@@ -193,3 +217,32 @@ def stats_rpc(params: dict, *, session_id: str | None = None) -> dict:
 
 def queue_page_rpc(params: dict, *, session_id: str | None = None) -> dict:
     return _read_rpc(params, "queue_page")
+
+
+def collections_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    try:
+        home, store = _profile_store(params.get("profile"), primary=True)
+        manager = NotebookManager(store, lambda: _assert_current(home, store))
+        return {"success": True, **manager.catalog()}
+    except DesktopError as error:
+        return _failed(error)
+    except BrainBroError as error:
+        return _failed(DesktopError(error.code.value, "Could not load authorized collections."))
+
+
+def manage_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    try:
+        home, store = _profile_store(params.get("profile"), primary=True)
+        manager = NotebookManager(store, lambda: _assert_current(home, store))
+        action = params.get("action")
+        if not isinstance(action, str):
+            raise NotebookError("invalid_arguments", "Choose a notebook action.")
+        return {"success": True, **manager.mutate(action, params)}
+    except (DesktopError, NotebookError) as error:
+        return {"success": False, "code": error.code, "error": str(error)}
+    except BrainBroError as error:
+        # Never forward upstream text (it can contain private note/collection data).
+        # Mutations are never automatically retried.
+        return _failed(
+            DesktopError(error.code.value, "Action not verified. Refresh before retrying.")
+        )
