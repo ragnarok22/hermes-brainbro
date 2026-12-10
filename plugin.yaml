@@ -1,6 +1,6 @@
 name: brainbro
 label: BrainBro
-version: "0.1.0"
+version: "0.2.0"
 requires_hermes: ">=0.23.6"
 description: BrainBro memory provider for Hermes Agent
 # Memory discovery finds register_memory_provider separately; the general

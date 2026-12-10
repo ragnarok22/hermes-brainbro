@@ -1,6 +1,6 @@
 # Changelog
 
-## Unreleased
+## [0.2.0] — 2026-12-10
 
 - Support BrainBro as primary agent memory, keeping USER.md local and preserving
   hybrid mode. Add direct managed memory updates and a verified cutover utility.
@@ -40,6 +40,14 @@
   installs against the stable release feed.
 - Keep BrainBro settings in each profile's own `.env`; missing or shared
   credentials no longer fall back to the launch environment.
+
+- Live acceptance (2026-12-10): primary-memory activation, natural memory
+  writes, direct updates with a stable UUID, archival, local USER.md isolation,
+  migration without duplicates and an empty synchronization queue were
+  verified in the maintainer's Plugin Testers profile. Ten independent fresh
+  sessions recovered distinct synthetic memories automatically without tool
+  calls, including concurrent turns. An earlier recall omission was not
+  reproduced and its cause remains undetermined.
 
 ## 0.1.0
 

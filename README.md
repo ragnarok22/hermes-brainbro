@@ -329,8 +329,9 @@ Hermes loads this bundle without installing Node dependencies.
 
 </details>
 
-To release, align `pyproject.toml`, `plugin.yaml` and `CHANGELOG.md`, then push
-the matching `vMAJOR.MINOR.PATCH` tag from `main`. After CI passes, GitHub
+To release, align `pyproject.toml`, `plugin.yaml`, `uv.lock`,
+`desktop/package.json`, `desktop/package-lock.json` and `CHANGELOG.md`, then
+push the matching `vMAJOR.MINOR.PATCH` tag from `main`. After CI passes, GitHub
 Actions publishes the release, Python distributions and `latest.yml`.
 
 [Releases](https://github.com/ragnarok22/hermes-brainbro/releases) ·
