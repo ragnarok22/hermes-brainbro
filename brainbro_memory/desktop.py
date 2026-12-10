@@ -160,7 +160,8 @@ def _read_rpc(params, operation):
         elif operation == "list":
             selected = params.get("collection_id")
             result = store.browse(
-                **_page(params), collection_id=checked_id(selected) if selected is not None else None
+                **_page(params),
+                collection_id=checked_id(selected) if selected is not None else None,
             )
         elif operation == "detail":
             try:

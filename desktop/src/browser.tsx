@@ -5,7 +5,7 @@ import {
   Input,
   type ProfileRoute,
 } from '@hermes/plugin-sdk'
-import { type FormEvent, useRef, useState } from 'react'
+import { type FormEvent, useId, useRef, useState } from 'react'
 import { useLayoutEffect } from './react-hooks'
 import { requestAgent } from './rpc'
 
@@ -42,7 +42,9 @@ type Result =
   | { success: true; remote_organized_items: number }
   | Catalog
   | { success: false; code: string }
-type MutationResult = { success: true; id: string } | { success: false; code: string }
+type MutationResult =
+  | { success: true; id: string }
+  | { success: false; code: string }
 type Editor = {
   type: 'new' | 'edit'
   title: string
@@ -129,6 +131,8 @@ export function CollectionBrowser({
   epoch: number
   openNote?: OpenNote
 }) {
+  const collectionNameId = useId()
+  const noteTitleId = useId()
   const active = useRef(false)
   const busy = useRef(false)
   const [page, setPage] = useState<Page | null>(null)
@@ -268,7 +272,9 @@ export function CollectionBrowser({
       return true
     } catch {
       if (current())
-        setError('The action could not be verified. Check BrainBro before retrying.')
+        setError(
+          'The action could not be verified. Check BrainBro before retrying.',
+        )
       return false
     } finally {
       busy.current = false
@@ -303,11 +309,16 @@ export function CollectionBrowser({
 
   function saveNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editor || !editor.title.trim()) return
+    if (!editor?.title.trim()) return
     if (editor.type === 'new') {
       if (!editor.body.trim() || !editor.destination) return
-      if (Date.now() < editor.started || Date.now() - editor.started >= 23 * 60 * 60 * 1000) {
-        setError('The capture retry window expired. Check BrainBro before creating a new draft.')
+      if (
+        Date.now() < editor.started ||
+        Date.now() - editor.started >= 23 * 60 * 60 * 1000
+      ) {
+        setError(
+          'The capture retry window expired. Check BrainBro before creating a new draft.',
+        )
         return
       }
       void mutate('create_note', {
@@ -390,10 +401,17 @@ export function CollectionBrowser({
           </label>
           <p>Manual changes affect BrainBro notes, not Hermes native memory.</p>
           {!Object.values(catalog.capabilities).some(Boolean) ? (
-            <p>This agent is read only. Enable read-write and check its token to manage notes.</p>
+            <p>
+              This agent is read only. Enable read-write and check its token to
+              manage notes.
+            </p>
           ) : null}
           {can('create_note') ? (
-            <Button type="button" disabled={pending || !selected} onClick={newNote}>
+            <Button
+              type="button"
+              disabled={pending || !selected}
+              onClick={newNote}
+            >
               New note
             </Button>
           ) : null}
@@ -411,9 +429,10 @@ export function CollectionBrowser({
               }}
             >
               <h3>New subcollection</h3>
-              <label>
+              <label htmlFor={collectionNameId}>
                 Collection name
                 <Input
+                  id={collectionNameId}
                   value={collectionName}
                   onChange={(event) => setCollectionName(event.target.value)}
                   required
@@ -433,7 +452,10 @@ export function CollectionBrowser({
                   <option value="area">Area</option>
                 </select>
               </label>
-              <Button type="submit" disabled={pending || !selected || !collectionName.trim()}>
+              <Button
+                type="submit"
+                disabled={pending || !selected || !collectionName.trim()}
+              >
                 Create collection
               </Button>
             </form>
@@ -455,20 +477,25 @@ export function CollectionBrowser({
               <select
                 value={editor.destination}
                 disabled={pending}
-                onChange={(event) => setEditor({ ...editor, destination: event.target.value })}
+                onChange={(event) =>
+                  setEditor({ ...editor, destination: event.target.value })
+                }
               >
                 <CollectionOptions catalog={catalog} />
               </select>
             </label>
           ) : null}
-          <label>
+          <label htmlFor={noteTitleId}>
             Note title
             <Input
+              id={noteTitleId}
               required
               maxLength={500}
               value={editor.title}
               disabled={pending}
-              onChange={(event) => setEditor({ ...editor, title: event.target.value })}
+              onChange={(event) =>
+                setEditor({ ...editor, title: event.target.value })
+              }
             />
           </label>
           <label>
@@ -479,14 +506,21 @@ export function CollectionBrowser({
               required={editor.type === 'new'}
               value={editor.body}
               disabled={pending}
-              onChange={(event) => setEditor({ ...editor, body: event.target.value })}
+              onChange={(event) =>
+                setEditor({ ...editor, body: event.target.value })
+              }
             />
           </label>
           <div className="bb-notebook-diagnostic-actions">
             <Button type="submit" disabled={pending || !editor.title.trim()}>
               Save note
             </Button>
-            <Button type="button" variant="ghost" disabled={pending} onClick={() => setEditor(null)}>
+            <Button
+              type="button"
+              variant="ghost"
+              disabled={pending}
+              onClick={() => setEditor(null)}
+            >
               Cancel
             </Button>
           </div>
@@ -518,10 +552,13 @@ export function CollectionBrowser({
               variant="outline"
               disabled={pending || offset === 0}
               onClick={() =>
-                void run('list', paramsFor({
-                  offset: Math.max(0, offset - 10),
-                  limit: 10,
-                }))
+                void run(
+                  'list',
+                  paramsFor({
+                    offset: Math.max(0, offset - 10),
+                    limit: 10,
+                  }),
+                )
               }
             >
               Previous page
@@ -531,7 +568,10 @@ export function CollectionBrowser({
               variant="outline"
               disabled={pending || page.next_offset === null}
               onClick={() =>
-                void run('list', paramsFor({ offset: page.next_offset, limit: 10 }))
+                void run(
+                  'list',
+                  paramsFor({ offset: page.next_offset, limit: 10 }),
+                )
               }
             >
               Next page
@@ -551,7 +591,12 @@ export function CollectionBrowser({
           {detail.editable && detail.version && catalog ? (
             <>
               {can('edit_note') ? (
-                <Button type="button" variant="outline" disabled={pending || !!editor} onClick={editNote}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pending || !!editor}
+                  onClick={editNote}
+                >
                   Edit note
                 </Button>
               ) : null}
@@ -559,20 +604,43 @@ export function CollectionBrowser({
                 <div className="bb-notebook-editor">
                   <label className="bb-notebook-picker">
                     <span>Add to collection</span>
-                    <select value={organizeTo} disabled={pending} onChange={(event) => setOrganizeTo(event.target.value)}>
+                    <select
+                      value={organizeTo}
+                      disabled={pending}
+                      onChange={(event) => setOrganizeTo(event.target.value)}
+                    >
                       <option value="">Choose collection</option>
-                      {catalog.collections.filter((item) => !detail.collections.includes(item.id)).map((item) => (
-                        <option key={item.id} value={item.id}>{collectionLabel(item, catalog.collections)}</option>
-                      ))}
+                      {catalog.collections
+                        .filter((item) => !detail.collections.includes(item.id))
+                        .map((item) => (
+                          <option key={item.id} value={item.id}>
+                            {collectionLabel(item, catalog.collections)}
+                          </option>
+                        ))}
                     </select>
                   </label>
-                  <Button type="button" disabled={pending || !organizeTo} onClick={() => void mutate('organize_note', { id: detail.id, version: detail.version, collection_id: organizeTo })}>
+                  <Button
+                    type="button"
+                    disabled={pending || !organizeTo}
+                    onClick={() =>
+                      void mutate('organize_note', {
+                        id: detail.id,
+                        version: detail.version,
+                        collection_id: organizeTo,
+                      })
+                    }
+                  >
                     Add to collection
                   </Button>
                 </div>
               ) : null}
               {can('archive_note') ? (
-                <Button type="button" variant="outline" disabled={pending} onClick={() => setArchiveOpen(true)}>
+                <Button
+                  type="button"
+                  variant="outline"
+                  disabled={pending}
+                  onClick={() => setArchiveOpen(true)}
+                >
                   Archive note
                 </Button>
               ) : null}
@@ -584,7 +652,11 @@ export function CollectionBrowser({
                   confirmLabel="Archive"
                   onClose={() => setArchiveOpen(false)}
                   onConfirm={async () => {
-                    await mutate('archive_note', { id: detail.id, version: detail.version, confirm: true })
+                    await mutate('archive_note', {
+                      id: detail.id,
+                      version: detail.version,
+                      confirm: true,
+                    })
                     setArchiveOpen(false)
                   }}
                 />
@@ -596,10 +668,15 @@ export function CollectionBrowser({
               Open in BrainBro
             </Button>
           ) : null}
-          <Button type="button" variant="ghost" disabled={pending} onClick={() => {
-            setDetail(null)
-            setEditor(null)
-          }}>
+          <Button
+            type="button"
+            variant="ghost"
+            disabled={pending}
+            onClick={() => {
+              setDetail(null)
+              setEditor(null)
+            }}
+          >
             Close note
           </Button>
         </article>

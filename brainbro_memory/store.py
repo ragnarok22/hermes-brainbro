@@ -196,9 +196,7 @@ class MemoryStore:
             raise BrainBroError("Collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH)
         items, total = self.api.page(offset, limit, selected)
         notes = [
-            self._note(item, "excerpt")
-            for item in items
-            if self.api.visible_note(item, {selected})
+            self._note(item, "excerpt") for item in items if self.api.visible_note(item, {selected})
         ]
         next_offset = offset + limit if offset + limit < total else None
         return {"items": self.outbox.filter_visible(notes), "next_offset": next_offset}

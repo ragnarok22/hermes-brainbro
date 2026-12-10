@@ -1,6 +1,6 @@
 """Explicit notebook operations, independent from automatic memory synchronization."""
 
-from .client import BrainBroError, ErrorCode
+from .client import BrainBroError
 from .official import invalid, rows, uuid
 
 ACTIONS = {
@@ -49,8 +49,7 @@ class NotebookManager:
             "collections": collections,
             "default_collection_id": self.store.settings.collection_id,
             "capabilities": {
-                action: self.store.writable and tool in names
-                for action, tool in ACTIONS.items()
+                action: self.store.writable and tool in names for action, tool in ACTIONS.items()
             },
         }
 
@@ -67,7 +66,9 @@ class NotebookManager:
             raise NotebookError("recall_blocked", "This note is suppressed by local memory.")
         version = text(params.get("version"), 64)
         if note.get("version") != version:
-            raise NotebookError("version_conflict", "The note changed. Open it again before editing.")
+            raise NotebookError(
+                "version_conflict", "The note changed. Open it again before editing."
+            )
         return note
 
     def mutate(self, action, params):
@@ -152,8 +153,10 @@ class NotebookManager:
                 or result.get("body") != arguments["text"]
             ):
                 raise invalid()
-        elif result_id != note_id or result.get("title") != arguments["title"] or (
-            result.get("body") != arguments["body"]
+        elif (
+            result_id != note_id
+            or result.get("title") != arguments["title"]
+            or (result.get("body") != arguments["body"])
         ):
             raise invalid()
         return {"id": result_id}

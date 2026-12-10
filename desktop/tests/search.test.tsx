@@ -336,16 +336,33 @@ test('shows blocked recall and only queue metadata', async () => {
   ])
 })
 
-
 test('discovers authorized collections and creates a note in the selected destination', async () => {
   const catalog = {
     success: true,
     collections: [
-      { id: 'one', name: 'Memory', kind: 'resource', parent: null, item_count: 0 },
-      { id: 'two', name: 'Projects', kind: 'project', parent: null, item_count: 0 },
+      {
+        id: 'one',
+        name: 'Memory',
+        kind: 'resource',
+        parent: null,
+        item_count: 0,
+      },
+      {
+        id: 'two',
+        name: 'Projects',
+        kind: 'project',
+        parent: null,
+        item_count: 0,
+      },
     ],
     default_collection_id: 'one',
-    capabilities: { create_note: true, create_collection: true, edit_note: true, organize_note: true, archive_note: true },
+    capabilities: {
+      create_note: true,
+      create_collection: true,
+      edit_note: true,
+      organize_note: true,
+      archive_note: true,
+    },
   }
   host.requestProfile
     .mockResolvedValueOnce(catalog)
@@ -358,8 +375,12 @@ test('discovers authorized collections and creates a note in the selected destin
   expect((selector as HTMLSelectElement).value).toBe('one')
   fireEvent.change(selector, { target: { value: 'two' } })
   fireEvent.click(screen.getByRole('button', { name: 'New note' }))
-  fireEvent.change(screen.getByLabelText('Note title'), { target: { value: 'Manual note' } })
-  fireEvent.change(screen.getByLabelText('Note body (Markdown)'), { target: { value: '**Hello**' } })
+  fireEvent.change(screen.getByLabelText('Note title'), {
+    target: { value: 'Manual note' },
+  })
+  fireEvent.change(screen.getByLabelText('Note body (Markdown)'), {
+    target: { value: '**Hello**' },
+  })
   fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
   await screen.findByText('Changes saved.')
   expect(host.requestProfile).toHaveBeenCalledWith(
@@ -382,12 +403,38 @@ test('loads a note for editing with its version and requires confirmation before
   const id = '00000000-0000-0000-0000-000000000001'
   const catalog = {
     success: true,
-    collections: [{ id: 'one', name: 'Memory', kind: 'resource', parent: null, item_count: 1 }],
+    collections: [
+      {
+        id: 'one',
+        name: 'Memory',
+        kind: 'resource',
+        parent: null,
+        item_count: 1,
+      },
+    ],
     default_collection_id: 'one',
-    capabilities: { create_note: false, create_collection: false, edit_note: true, organize_note: false, archive_note: true },
+    capabilities: {
+      create_note: false,
+      create_collection: false,
+      edit_note: true,
+      organize_note: false,
+      archive_note: true,
+    },
   }
-  const note = { id, title: 'Saved note', body: 'Body', url: `https://brainbro.example/notes/${id}` }
-  const detail = { success: true, ...note, truncated: false, version: 'v1', collections: ['one'], editable: true }
+  const note = {
+    id,
+    title: 'Saved note',
+    body: 'Body',
+    url: `https://brainbro.example/notes/${id}`,
+  }
+  const detail = {
+    success: true,
+    ...note,
+    truncated: false,
+    version: 'v1',
+    collections: ['one'],
+    editable: true,
+  }
   host.requestProfile
     .mockResolvedValueOnce(catalog)
     .mockResolvedValueOnce({ success: true, items: [note], next_offset: null })
@@ -401,16 +448,24 @@ test('loads a note for editing with its version and requires confirmation before
   fireEvent.click(screen.getByRole('button', { name: 'Browse collection' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Read full note' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Edit note' }))
-  expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe('Saved note')
+  expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe(
+    'Saved note',
+  )
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   fireEvent.click(screen.getByRole('button', { name: 'Archive note' }))
   expect(host.requestProfile).toHaveBeenCalledTimes(3)
-  fireEvent.click(screen.getByRole('button', { name: 'Archive', exact: true }))
+  fireEvent.click(screen.getByRole('button', { name: 'Archive' }))
   await screen.findByText('Note archived.')
   expect(host.requestProfile).toHaveBeenCalledWith(
     first,
     'plugin.brainbro.desktop.manage',
-    { profile: 'alpha', action: 'archive_note', id, version: 'v1', confirm: true },
+    {
+      profile: 'alpha',
+      action: 'archive_note',
+      id,
+      version: 'v1',
+      confirm: true,
+    },
     90000,
     { spawnPriority: 'foreground' },
   )

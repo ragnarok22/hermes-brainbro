@@ -282,9 +282,10 @@ def test_notebook_explicit_writes_and_receipts(desktop_rpc, notebook, remote, qu
     def manage(action, **params):
         return desktop_rpc("manage", action=action, **params)
 
-    assert manage(
-        "create_collection", parent_id=notebook.second, name=" New ", kind="area"
-    ) == {"success": True, "id": notebook.created}
+    assert manage("create_collection", parent_id=notebook.second, name=" New ", kind="area") == {
+        "success": True,
+        "id": notebook.created,
+    }
     remote.assert_called_with(
         "create_collection", {"parent_id": notebook.second, "name": "New", "kind": "area"}
     )
@@ -308,9 +309,7 @@ def test_notebook_explicit_writes_and_receipts(desktop_rpc, notebook, remote, qu
     )
     item = {"id": notebook.item["id"], "version": "v1"}
     assert manage("edit_note", **item, title="Edited", body="")["success"]
-    remote.assert_called_with(
-        "edit_note", {**item, "title": "Edited", "body": ""}
-    )
+    remote.assert_called_with("edit_note", {**item, "title": "Edited", "body": ""})
     assert manage("organize_note", **item, collection_id=notebook.second)["success"]
     assert manage("archive_note", **item, confirm=True)["success"]
     remote.assert_called_with("archive", {"item_ids": [item["id"]]})
@@ -328,10 +327,13 @@ def test_notebook_rejects_untrusted_operations(desktop_rpc, notebook, remote, he
         "collection_mismatch"
     )
     assert manage("create_collection", parent_id="bad", name="x")["code"] == "invalid_arguments"
-    assert manage("create_collection", parent_id=remote.root, name=" ")["code"] == "invalid_arguments"
-    assert manage(
-        "create_collection", parent_id=remote.root, name="x", kind="invalid"
-    )["code"] == "invalid_arguments"
+    assert (
+        manage("create_collection", parent_id=remote.root, name=" ")["code"] == "invalid_arguments"
+    )
+    assert (
+        manage("create_collection", parent_id=remote.root, name="x", kind="invalid")["code"]
+        == "invalid_arguments"
+    )
     item = {"id": notebook.item["id"], "version": "v1"}
     assert manage("archive_note", **item)["code"] == "confirmation_required"
     assert manage("edit_note", id=item["id"], version="stale", title="x", body="x")["code"] == (
@@ -346,12 +348,12 @@ def test_notebook_rejects_untrusted_operations(desktop_rpc, notebook, remote, he
     assert manage("create_note")["code"] == "permission_denied"
     hermes.env["BRAINBRO_MODE"] = "recall-only"
     assert manage("create_note")["code"] == "recall_only"
-    assert all(
-        call.args[0] in {"list_collections", "get_item"} for call in remote.call_args_list
-    )
+    assert all(call.args[0] in {"list_collections", "get_item"} for call in remote.call_args_list)
 
 
-def test_notebook_rejects_blocked_or_changed_profile(desktop_rpc, notebook, queued_store, remote, hermes):
+def test_notebook_rejects_blocked_or_changed_profile(
+    desktop_rpc, notebook, queued_store, remote, hermes
+):
     def rotate(name, args):
         result = notebook.respond(name, args)
         hermes.env["BRAINBRO_API_TOKEN"] = "new-token"

@@ -126,7 +126,7 @@ class OfficialAPI:
             if (
                 not isinstance(name, str)
                 or not 1 <= len(name) <= 120
-                or kind not in {"project", "area", "resource"}
+                or kind not in ("project", "area", "resource")
                 or type(count) is not int
                 or count < 0
             ):

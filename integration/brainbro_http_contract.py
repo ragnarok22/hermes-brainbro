@@ -1,6 +1,7 @@
 """Run with the official BrainBro backend and real loopback HTTP."""
 
 from dataclasses import replace
+from uuid import uuid4
 
 import pytest
 from apps.accounts.models import ApiToken, OAuthClient, Permission
@@ -197,8 +198,6 @@ def test_manual_notebook_http_contract(live_server, user, tmp_path):
     child = manager.mutate(
         "create_collection", {"parent_id": str(second.id), "name": "Work", "kind": "project"}
     )["id"]
-    from uuid import uuid4
-
     params = {
         "title": "Notebook note",
         "body": "Original Markdown",
@@ -227,8 +226,6 @@ def test_manual_notebook_http_contract(live_server, user, tmp_path):
     detail = store.detail(note_id)
     assert set(detail["collections"]) == {child, str(first.id)}
     assert store.browse(offset=0, limit=10, collection_id=child)["items"][0]["id"] == note_id
-    manager.mutate(
-        "archive_note", {"id": note_id, "version": detail["version"], "confirm": True}
-    )
+    manager.mutate("archive_note", {"id": note_id, "version": detail["version"], "confirm": True})
     assert Item.objects.get(pk=note_id).status == Item.Status.ARCHIVED
     assert store.sync_status()["pending"] == 0
