@@ -10,7 +10,7 @@ A standalone memory provider for [Hermes Agent](https://github.com/NousResearch/
   primary agents in read-write mode.
 - Uses the official BrainBro MCP API with collection-restricted credentials and no extra runtime Python dependency.
 - Binds credentials and a default write collection to each Hermes profile; fails open on remote outages.
-- Adds a read-only memory search panel in Hermes Desktop.
+- Adds collection browsing and an explicit notebook manager in Hermes Desktop.
 
 This is an initial integration, not an independent LLM-based conversation extraction service. Hermes decides which durable facts to remember through its memory tool. It does not automatically export full turns.
 
@@ -110,9 +110,19 @@ BrainBro**, to test the selected agent’s saved settings and verify its
 collection permissions. **Refresh queue** checks pending operations and the
 last sync error without contacting BrainBro. In read-write mode with a writable
 collection token, **Retry sync** asks for confirmation and attempts one existing
-queued operation. **Inspect pending operations** shows only action, target, sequence and error metadata. The note browser itself is read-only.
+queued operation. **Inspect pending operations** shows only action, target, sequence and error metadata. The notebook browser is read-only unless the profile is in `read-write` mode and the token allows the selected action.
 
-**Browse collection**, **Read full note**, and **Load statistics** use the official MCP tools. Search includes every token-authorized collection and reachable subcollection; browsing and the organized-item count refer to the default collection directly. The count includes non-note items and is before local suppression; displayed pages include notes only and can contain fewer results. Update the Agent and Desktop halves together. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
+**Load collections** discovers the authorized hierarchy. Select a collection to
+browse its notes and statistics; search still spans every authorized collection.
+In read-write mode, the notebook manager can create subcollections, create notes
+in a selected destination, edit Markdown with a version precondition, add a note
+to another authorized collection, or archive a note after confirmation. Organize
+adds membership; it does not move or remove existing memberships. A scoped token
+cannot create a new root. Public notes and notes shared outside the token's
+scope cannot be modified from this panel. Explicit manual changes affect
+BrainBro, not Hermes native memory; later automatic sync may require
+reconciliation if a managed note was changed or archived. Manual writes are
+never automatically retried; verify an uncertain result before retrying. The count includes non-note items and is before local suppression; displayed pages include notes only and can contain fewer results. Update the Agent and Desktop halves together. Open in BrainBro opens the configured server's note route only on request and still requires the user's normal web session.
 
 ## Migrating from the experimental fork
 

@@ -216,6 +216,34 @@ export const notebookStyles = `
 
   .bb-notebook-note button { margin-top: .375rem; }
 
+  .bb-notebook-field { margin-block: 1rem; }
+  .bb-notebook-editor {
+    display: grid;
+    gap: .625rem;
+    margin-block: 1rem;
+    padding: .875rem;
+    border: 1px solid var(--bb-rule);
+    border-radius: .5rem;
+  }
+  .bb-notebook-editor h3 { font-weight: 600; font-size: .875rem; margin: 0; }
+  .bb-notebook-editor label:not(.bb-notebook-picker) {
+    display: grid;
+    gap: .25rem;
+    font-size: .875rem;
+  }
+  .bb-notebook-editor textarea {
+    width: 100%;
+    resize: vertical;
+    min-height: 8rem;
+    padding: .625rem;
+    color: var(--bb-ink);
+    background: var(--ui-bg-elevated, var(--background));
+    border: 1px solid var(--bb-rule);
+    border-radius: .5rem;
+    font: inherit;
+  }
+  .bb-notebook-editor select { max-width: 100%; }
+
   @container (max-width: 28rem) {
     .bb-notebook-agents { width: 100%; }
     .bb-notebook-picker { flex: 1; }

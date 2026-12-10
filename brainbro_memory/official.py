@@ -76,10 +76,10 @@ class OfficialAPI:
                 if parent is None:
                     break
                 current = parent
-        return parents, WRITE <= names
+        return parents, names, collections
 
     def discover_default(self):
-        parents, _ = self._collections()
+        parents, _, _ = self._collections()
         roots = sorted(key for key, parent in parents.items() if parent not in parents)
         if not roots:
             raise BrainBroError(
@@ -88,7 +88,8 @@ class OfficialAPI:
         return roots[0]
 
     def verify(self, *, for_write=False):
-        parents, writable = self._collections()
+        parents, names, _ = self._collections()
+        writable = WRITE <= names
         if self.root not in parents:
             raise BrainBroError(
                 "The default collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH
@@ -109,6 +110,37 @@ class OfficialAPI:
                     break
                 current = parent
         return frozenset(scope), writable
+
+    def catalog(self):
+        parents, names, collections = self._collections()
+        if self.root not in parents:
+            raise BrainBroError(
+                "The default collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH
+            )
+        result = []
+        for collection in collections:
+            key = uuid(collection["id"])
+            name = collection.get("name")
+            kind = collection.get("kind")
+            count = collection.get("item_count")
+            if (
+                not isinstance(name, str)
+                or not 1 <= len(name) <= 120
+                or kind not in {"project", "area", "resource"}
+                or type(count) is not int
+                or count < 0
+            ):
+                raise invalid()
+            result.append(
+                {
+                    "id": key,
+                    "name": name,
+                    "kind": kind,
+                    "parent": parents[key] if parents[key] in parents else None,
+                    "item_count": count,
+                }
+            )
+        return result, names
 
     def member_ids(self, item):
         return {uuid(row.get("id")) for row in rows(item, "collections")}
@@ -136,16 +168,17 @@ class OfficialAPI:
             raise invalid()
         return item
 
-    def page(self, offset, limit):
+    def page(self, offset, limit, collection_id=None):
+        collection_id = collection_id or self.root
         result = self.client.call(
             "list_collection_items",
-            {"collection_id": self.root, "offset": offset, "limit": limit},
+            {"collection_id": collection_id, "offset": offset, "limit": limit},
         )
         collection = result.get("collection")
         total = result.get("total")
         if (
             not isinstance(collection, dict)
-            or uuid(collection.get("id")) != self.root
+            or uuid(collection.get("id")) != collection_id
             or type(total) is not int
             or total < 0
         ):

@@ -14,8 +14,10 @@ def __getattr__(name):
 def register(ctx):
     """Register the provider and Desktop RPC from a Git or wheel installation."""
     from .desktop import (
+        collections_rpc,
         detail_rpc,
         list_rpc,
+        manage_rpc,
         queue_page_rpc,
         retry_sync_rpc,
         search_rpc,
@@ -36,3 +38,5 @@ def register(ctx):
         register_rpc("desktop.detail", detail_rpc)
         register_rpc("desktop.stats", stats_rpc)
         register_rpc("desktop.queue_page", queue_page_rpc)
+        register_rpc("desktop.collections", collections_rpc)
+        register_rpc("desktop.manage", manage_rpc)

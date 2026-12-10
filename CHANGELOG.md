@@ -2,6 +2,10 @@
 
 ## Unreleased
 
+- Add a Desktop collection selector, subcollection creation and explicit note
+  creation, version-aware editing, organization and confirmed archival.
+- Keep manual notebook operations separate from automatic memory synchronization.
+
 - Replace the mandatory collection setting with optional `BRAINBRO_DEFAULT_COLLECTION_ID`;
   discover and persist a stable default on first connection. This is a breaking
   configuration change; the previous variable is not read.

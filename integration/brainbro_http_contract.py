@@ -9,6 +9,7 @@ from apps.mcp.models import CaptureKey
 
 from brainbro_memory.client import BrainBroClient, BrainBroError
 from brainbro_memory.config import Settings
+from brainbro_memory.management import NotebookManager
 from brainbro_memory.official import OfficialAPI
 from brainbro_memory.outbox import fact_key
 from brainbro_memory.store import MemoryStore
@@ -173,3 +174,61 @@ def test_multi_collection_http_contract(live_server, user, tmp_path):
     assert not Item.objects.filter(pk=item_id, collections=second).exists()
     with pytest.raises(BrainBroError):
         client.call("search_items", {"query": "context", "collection_id": str(hidden.id)})
+
+
+@pytest.mark.django_db(transaction=True)
+def test_manual_notebook_http_contract(live_server, user, tmp_path):
+    first = Collection.objects.create(owner=user, name="Memory")
+    second = Collection.objects.create(owner=user, name="Projects")
+    _, token = ApiToken.issue(
+        user, "Notebook manager", collection_ids=[str(first.id), str(second.id)]
+    )
+    settings = Settings(
+        url=live_server.url + "/api/mcp",
+        token=token,
+        collection_id=str(first.id),
+        mode="read-write",
+        timeout=5,
+    )
+    store = MemoryStore(BrainBroClient(settings), tmp_path, primary=True)
+    manager = NotebookManager(store, lambda: None)
+    catalog = manager.catalog()
+    assert len(catalog["collections"]) == 2 and all(catalog["capabilities"].values())
+    child = manager.mutate(
+        "create_collection", {"parent_id": str(second.id), "name": "Work", "kind": "project"}
+    )["id"]
+    from uuid import uuid4
+
+    params = {
+        "title": "Notebook note",
+        "body": "Original Markdown",
+        "collection_id": child,
+        "operation_id": str(uuid4()),
+    }
+    note_id = manager.mutate("create_note", params)["id"]
+    assert manager.mutate("create_note", params)["id"] == note_id
+    detail = store.detail(note_id)
+    assert detail["editable"]
+    manager.mutate(
+        "edit_note",
+        {
+            "id": note_id,
+            "version": detail["version"],
+            "title": "Edited note",
+            "body": "**Updated**",
+        },
+    )
+    detail = store.detail(note_id)
+    assert detail["body"] == "**Updated**"
+    manager.mutate(
+        "organize_note",
+        {"id": note_id, "version": detail["version"], "collection_id": str(first.id)},
+    )
+    detail = store.detail(note_id)
+    assert set(detail["collections"]) == {child, str(first.id)}
+    assert store.browse(offset=0, limit=10, collection_id=child)["items"][0]["id"] == note_id
+    manager.mutate(
+        "archive_note", {"id": note_id, "version": detail["version"], "confirm": True}
+    )
+    assert Item.objects.get(pk=note_id).status == Item.Status.ARCHIVED
+    assert store.sync_status()["pending"] == 0
