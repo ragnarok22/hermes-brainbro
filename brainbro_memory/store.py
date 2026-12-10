@@ -316,10 +316,9 @@ class MemoryStore:
                     "idempotency_key": operation,
                 },
             )
-            if (
-                not self.api.visible_note(item, scope)
-                or self.settings.collection_id not in self.api.member_ids(item)
-            ):
+            if not self.api.visible_note(
+                item, scope
+            ) or self.settings.collection_id not in self.api.member_ids(item):
                 raise conflict()
             return {"applied": True, "id": uuid(item["id"])}
         item_id = plan["id"]

@@ -118,7 +118,9 @@ class BrainBroMemoryProvider(MemoryProvider):
         try:
             settings = resolve_profile_settings(home)
         except BrainBroError:
-            logger.warning("BrainBro default collection unavailable; continuing without remote memory.")
+            logger.warning(
+                "BrainBro default collection unavailable; continuing without remote memory."
+            )
             return
         primary = kwargs.get("agent_context") == "primary"
         self._session = _Session(
