@@ -21,8 +21,7 @@ This is an initial integration, not an independent LLM-based conversation extrac
 Copy and paste this prompt into your Hermes agent:
 
 ```text
-Install and configure Hermes BrainBro as your primary memory, keeping USER.md local.
-Follow https://raw.githubusercontent.com/ragnarok22/hermes-brainbro/main/INSTRUCTION.md and verify the setup.
+Install Hermes BrainBro following https://raw.githubusercontent.com/ragnarok22/hermes-brainbro/main/INSTRUCTION.md
 ```
 
 ### Manual installation
