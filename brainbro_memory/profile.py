@@ -16,7 +16,10 @@ from agent.secret_scope import (
 from dotenv.parser import parse_stream
 from hermes_constants import get_hermes_home, get_hermes_home_override
 
+from .client import BrainBroClient, BrainBroError, ErrorCode
 from .config import Settings, schema
+from .official import OfficialAPI
+from .outbox import fingerprint
 
 ENV_BY_FIELD = {field["key"]: field["env_var"] for field in schema()}
 
@@ -67,6 +70,47 @@ def profile_settings(home: Path) -> Settings:
     return Settings.from_reader(_profile_env(home).get)
 
 
+def resolve_profile_settings(home: Path) -> Settings:
+    """Discover and persist a default once, before opening any local queue."""
+    settings = profile_settings(home)
+    if settings.collection_id:
+        return settings
+
+    from hermes_cli.config import _env_write_lock, invalidate_env_cache, require_env_writable
+
+    path = home / ".env"
+    name = "BRAINBRO_DEFAULT_COLLECTION_ID"
+    try:
+        with _env_write_lock(path):
+            # Another session or the administrator may have set it already.
+            owned = _profile_env(home)
+            settings = Settings.from_reader(owned.get)
+            if settings.collection_id:
+                return settings
+            selected = OfficialAPI(BrainBroClient(settings)).discover_default()
+            if active_profile_home(expected_home=str(home)) != home or _profile_env(home) != owned:
+                raise ProfileError("BrainBro settings changed during collection discovery.")
+            # Do not silently select a different destination for a profile
+            # that already has queue or recall-guard state.
+            directory = home / "brainbro-memory"
+            scope = fingerprint(settings.url + "\n" + selected)
+            existing = list(directory.glob("*.sqlite3")) + list(directory.glob("*.guard"))
+            if any(item.stem != scope for item in existing):
+                raise BrainBroError(
+                    "Set the previous default collection explicitly and reconcile local state.",
+                    code=ErrorCode.RECONCILIATION_REQUIRED,
+                )
+            require_env_writable(name, "set")
+            _replace_env_fields(path, {name: selected}, {**owned, name: selected})
+            invalidate_env_cache()
+            return Settings.from_reader({**owned, name: selected}.get)
+    except OSError:
+        raise BrainBroError(
+            "Could not save the default BrainBro collection.",
+            code=ErrorCode.LOCAL_STATE_UNAVAILABLE,
+        ) from None
+
+
 def read_profile_config(hermes_home: str) -> dict:
     owned = _profile_env(active_profile_home(expected_home=hermes_home))
     values = {}
@@ -92,7 +136,7 @@ def write_profile_config(values: dict, hermes_home: str) -> None:
         if field not in values:
             continue
         value = "" if values[field] is None else str(values[field]).strip()
-        if field == "api_token" and not value:
+        if field in {"api_token", "default_collection_id"} and not value:
             continue
         updates[name] = value
 

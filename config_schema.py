@@ -24,16 +24,16 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             group="Connection",
         ),
         ProviderField(
-            key="collection_id",
-            label="Collection UUID",
-            description="The dedicated BrainBro collection for this Hermes profile.",
+            key="default_collection_id",
+            label="Default collection (optional)",
+            description="Write destination. Leave blank to discover and save an accessible collection.",
             group="Connection",
         ),
         ProviderField(
             key="api_token",
             label="API token",
             kind=KIND_SECRET,
-            description="Create a personal token limited to this collection. Leave blank to keep it.",
+            description="Create a personal token limited to the desired collections. Leave blank to keep it.",
             group="Connection",
             # The provider writes the token in the same .env update as the other fields.
         ),

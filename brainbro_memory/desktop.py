@@ -6,7 +6,7 @@ from uuid import UUID
 from hermes_constants import profile_name_for_home
 
 from .client import BrainBroClient, BrainBroError, ErrorCode
-from .profile import ProfileError, active_profile_home, profile_settings
+from .profile import ProfileError, active_profile_home, profile_settings, resolve_profile_settings
 from .store import MemoryStore
 
 
@@ -27,7 +27,9 @@ def _profile_store(profile: object, *, primary: bool) -> tuple[Path, MemoryStore
     except ProfileError:
         raise DesktopError("profile_scope", "This Hermes profile could not be verified.") from None
     try:
-        settings = profile_settings(home)
+        settings = resolve_profile_settings(home)
+    except BrainBroError as error:
+        raise DesktopError(error.code.value, "Could not discover the default collection.") from None
     except ValueError:
         raise DesktopError("configuration", "Configure BrainBro in this profile's .env.") from None
     return home, MemoryStore(BrainBroClient(settings), home, primary=primary)

@@ -9,7 +9,7 @@ from uuid import UUID
 class Settings:
     url: str
     token: str = field(repr=False)
-    collection_id: str
+    collection_id: str = ""
     timeout: float = 3.0
     limit: int = 5
     mode: str = "recall-only"
@@ -19,11 +19,9 @@ class Settings:
     def from_reader(cls, read):
         url = (read("BRAINBRO_MCP_URL") or "").strip()
         token = (read("BRAINBRO_API_TOKEN") or "").strip()
-        collection = (read("BRAINBRO_COLLECTION_ID") or "").strip()
-        if not url or not token or not collection:
-            raise ValueError(
-                "Configure BRAINBRO_MCP_URL, BRAINBRO_API_TOKEN and BRAINBRO_COLLECTION_ID."
-            )
+        collection = (read("BRAINBRO_DEFAULT_COLLECTION_ID") or "").strip()
+        if not url or not token:
+            raise ValueError("Configure BRAINBRO_MCP_URL and BRAINBRO_API_TOKEN.")
         try:
             parsed = urlsplit(url)
             _ = parsed.port  # Validate an explicit port before the client uses it.
@@ -61,7 +59,7 @@ class Settings:
         if mode not in {"recall-only", "read-write"}:
             raise ValueError("Invalid BrainBro mode.")
         try:
-            collection_id = str(UUID(collection))
+            collection_id = str(UUID(collection)) if collection else ""
         except ValueError:
             raise ValueError("Invalid BrainBro collection UUID.") from None
         return cls(url, token, collection_id, timeout, limit, mode, min_score)
@@ -89,10 +87,10 @@ def schema():
             "required": True,
         },
         {
-            "key": "collection_id",
-            "description": "UUID of the dedicated BrainBro collection",
-            "env_var": "BRAINBRO_COLLECTION_ID",
-            "required": True,
+            "key": "default_collection_id",
+            "description": "Default collection UUID (optional; discovered and saved on first use)",
+            "env_var": "BRAINBRO_DEFAULT_COLLECTION_ID",
+            "required": False,
         },
         {
             "key": "timeout",

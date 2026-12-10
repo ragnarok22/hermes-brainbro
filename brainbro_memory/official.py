@@ -43,11 +43,11 @@ class OfficialAPI:
         self.client = client
         self.root = client.settings.collection_id
 
-    def verify(self):
+    def _collections(self):
         names = self.client.tools()
         if names & WHOLE_ACCOUNT:
             raise BrainBroError(
-                "Limit the connection to the configured collection in BrainBro.",
+                "Limit the connection to the intended collections in BrainBro.",
                 code=ErrorCode.UNSCOPED_CREDENTIAL,
             )
         if not READ <= names:
@@ -63,25 +63,52 @@ class OfficialAPI:
             if key in parents:
                 raise invalid()
             parents[key] = uuid(parent) if parent is not None else None
-        if self.root not in parents:
-            raise BrainBroError(
-                "The configured collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH
-            )
-        # A scoped connection may see children of the chosen root, never siblings
-        # or ancestors. Fail closed even for a token limited to several roots.
+        # The visible collection hierarchy can have several roots. A parent
+        # outside the reachable set is valid for a token scoped to a child.
         for key in parents:
             seen = set()
-            while key != self.root:
-                if key in seen or key not in parents:
-                    raise BrainBroError(
-                        "Connection reaches another collection.",
-                        code=ErrorCode.UNSCOPED_CREDENTIAL,
-                    )
-                seen.add(key)
-                key = parents[key]
-        if parents[self.root] in parents:
-            raise invalid()
-        return frozenset(parents), WRITE <= names
+            current = key
+            while current in parents:
+                if current in seen:
+                    raise invalid()
+                seen.add(current)
+                parent = parents[current]
+                if parent is None:
+                    break
+                current = parent
+        return parents, WRITE <= names
+
+    def discover_default(self):
+        parents, _ = self._collections()
+        roots = sorted(key for key, parent in parents.items() if parent not in parents)
+        if not roots:
+            raise BrainBroError(
+                "The connection reaches no collections.", code=ErrorCode.COLLECTION_MISMATCH
+            )
+        return roots[0]
+
+    def verify(self, *, for_write=False):
+        parents, writable = self._collections()
+        if self.root not in parents:
+            raise BrainBroError(
+                "The default collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH
+            )
+        if not for_write:
+            return frozenset(parents), writable
+        # Managed mutations stay inside the default subtree, even when the
+        # token also permits reading other collections.
+        scope = set()
+        for key in parents:
+            current = key
+            while current in parents:
+                if current == self.root:
+                    scope.add(key)
+                    break
+                parent = parents[current]
+                if parent is None:
+                    break
+                current = parent
+        return frozenset(scope), writable
 
     def member_ids(self, item):
         return {uuid(row.get("id")) for row in rows(item, "collections")}

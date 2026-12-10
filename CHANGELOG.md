@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+- Replace the mandatory collection setting with optional `BRAINBRO_DEFAULT_COLLECTION_ID`;
+  discover and persist a stable default on first connection. This is a breaking
+  configuration change; the previous variable is not read.
+- Search all token-authorized collections while keeping automatic writes and
+  managed mutations bound to the saved default collection and its subtree.
+
 - Replace the experimental fork contract with the official BrainBro MCP API.
 - Verify collection reach, filter scored recall, map managed memories to UUIDs,
   and preserve human edits with version-aware partial replacements.

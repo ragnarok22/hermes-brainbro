@@ -9,6 +9,7 @@ from apps.mcp.models import CaptureKey
 
 from brainbro_memory.client import BrainBroClient, BrainBroError
 from brainbro_memory.config import Settings
+from brainbro_memory.official import OfficialAPI
 from brainbro_memory.outbox import fact_key
 from brainbro_memory.store import MemoryStore
 
@@ -133,3 +134,42 @@ def test_real_http_contract(live_server, user, tmp_path):
     assert unscoped.status()["error_code"] == "unscoped_credential"
     with pytest.raises(BrainBroError):
         unscoped.search("replacement")
+
+
+@pytest.mark.django_db(transaction=True)
+def test_multi_collection_http_contract(live_server, user, tmp_path):
+    first = Collection.objects.create(owner=user, name="Default memories")
+    second = Collection.objects.create(owner=user, name="Shared context")
+    hidden = Collection.objects.create(owner=user, name="Private context")
+    _, token = ApiToken.issue(
+        user, "Multiple collections", collection_ids=[str(first.id), str(second.id)]
+    )
+    settings = Settings(
+        url=live_server.url + "/api/mcp",
+        token=token,
+        mode="read-write",
+        timeout=5,
+        min_score=0,
+    )
+    assert OfficialAPI(BrainBroClient(settings)).discover_default() == min(
+        str(first.id), str(second.id)
+    )
+    client = BrainBroClient(replace(settings, collection_id=str(first.id)))
+    store = MemoryStore(client, tmp_path, primary=True)
+    other_note = client.call(
+        "capture",
+        {
+            "kind": "note",
+            "title": "Shared distinctive context",
+            "text": "Shared distinctive context",
+            "collection_id": str(second.id),
+        },
+    )
+    assert store.status()["ready"]
+    assert other_note["id"] in {item["id"] for item in store.search("distinctive context")}
+    assert store.remember("memory", "Default distinctive context", explicit=True)["synced"]
+    item_id = store.outbox.mapped(fact_key("memory", "Default distinctive context"))
+    assert Item.objects.filter(pk=item_id, collections=first).exists()
+    assert not Item.objects.filter(pk=item_id, collections=second).exists()
+    with pytest.raises(BrainBroError):
+        client.call("search_items", {"query": "context", "collection_id": str(hidden.id)})
