@@ -261,6 +261,7 @@ def notebook(hermes, remote):
                 "id": created,
                 "kind": "video",
                 "filename": "demo [1].mp4",
+                "size": 123456,
                 "src": src,
                 "markdown": rf"![demo \[1\].mp4]({src})",
                 "source_url": args["url"],
@@ -462,6 +463,8 @@ def test_import_only_returns_a_draft_link_and_respects_server_capabilities(
         "success": True,
         "id": notebook.created,
         "kind": "video",
+        "filename": "demo [1].mp4",
+        "size": 123456,
         "markdown": rf"![demo \[1\].mp4](attachments/{notebook.created}.mp4)",
     }
     assert remote.call_args_list == [
@@ -525,7 +528,7 @@ def test_import_timeout_is_redacted_and_not_retried(desktop_rpc, notebook, remot
     ]
 
 
-@pytest.mark.parametrize("field", ["id", "src", "markdown", "source_url"])
+@pytest.mark.parametrize("field", ["id", "src", "markdown", "source_url", "size"])
 def test_import_checks_the_attachment_and_never_passes_through_arbitrary_markdown(
     desktop_rpc, notebook, remote, field
 ):

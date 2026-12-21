@@ -278,6 +278,21 @@ export const notebookStyles = `
   }
 
   .bb-notebook-excerpt { white-space: pre-wrap; }
+  .bb-files { margin: .75rem 0 0; padding: 0; list-style: none; display: grid; gap: .375rem; }
+  .bb-files li {
+    display: grid; grid-template-columns: auto minmax(0, 1fr) auto; gap: .625rem;
+    align-items: center; padding: .5rem; background: var(--bb-chrome);
+    border: 1px solid var(--bb-rule); border-radius: .5rem;
+  }
+  .bb-file-icon {
+    display: grid; place-items: center; color: var(--bb-accent); background: var(--bb-active);
+    width: 2.25rem; height: 2.5rem; border-radius: .25rem .625rem .25rem .25rem;
+  }
+  .bb-files strong { display: block; font-size: .8125rem; overflow-wrap: anywhere; }
+  .bb-files small {
+    display: block; margin-top: .125rem; font-size: .75rem; font-variant-numeric: tabular-nums;
+    color: var(--bb-muted);
+  }
   .bb-notebook-note[data-selected="true"] {
     border-color: color-mix(in srgb, var(--bb-accent) 55%, var(--bb-rule));
   }

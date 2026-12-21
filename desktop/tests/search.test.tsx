@@ -530,7 +530,14 @@ test('imports into a draft only on request and saves just the attachment Markdow
       code: 'tool_refused',
       error: 'private details',
     })
-    .mockResolvedValueOnce({ success: true, id, markdown })
+    .mockResolvedValueOnce({
+      success: true,
+      id,
+      markdown,
+      filename: 'notes.pdf',
+      kind: 'file',
+      size: 1536,
+    })
     .mockResolvedValueOnce({ success: true, id: 'note' })
     .mockResolvedValueOnce(catalog)
   render(<App />)
@@ -578,6 +585,10 @@ test('imports into a draft only on request and saves just the attachment Markdow
   )
   expect(input.value).toBe('')
   expect(body.value).toBe(`Draft\n\n${markdown}`)
+  expect(screen.getByText('File · PDF · 1.5 KiB')).toBeTruthy()
+  fireEvent.change(body, { target: { value: 'Draft' } })
+  expect(screen.queryByLabelText('Attachments')).toBeNull()
+  fireEvent.change(body, { target: { value: `Draft\n\n${markdown}` } })
   fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
   await screen.findByText('Changes saved.')
   expect(host.requestProfile.mock.calls[3]?.[2]).toEqual({
@@ -588,6 +599,46 @@ test('imports into a draft only on request and saves just the attachment Markdow
     collection_id: 'one',
     operation_id: expect.any(String),
   })
+})
+
+test('attachment cards recognize local file links and open only the verified parent note', async () => {
+  const id = '00000000-0000-0000-0000-000000000001'
+  const file = '00000000-0000-0000-0000-000000000002'
+  const video = `![demo \\[1\\].mp4](attachments/${file}.mp4)`
+  const body = [
+    video,
+    video,
+    `![](attachments/${id}.png)`,
+    `![external](https://other.example/attachments/${id}.png)`,
+    `![invalid](attachments/${id}.pdf?secret=value)`,
+    `![path](attachments/../${id}.jpg)`,
+    '![bad](attachments/not-a-uuid.mp3)',
+  ].join('\n')
+  const url = `https://brainbro.example/notes/${id}`
+  const note = { id, title: 'Media', url, body: 'Excerpt' }
+  host.requestProfile
+    .mockResolvedValueOnce({ success: true, items: [note], next_offset: null })
+    .mockResolvedValueOnce({ success: true, ...note, body, truncated: false })
+  const openNote = vi.fn().mockResolvedValue(true)
+  render(<App openNote={openNote} />)
+  await choose('This device')
+  navigate('Collections')
+  fireEvent.click(screen.getByRole('button', { name: 'Browse collection' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Read full note' }))
+  const cards = within(await screen.findByLabelText('Attachments'))
+  expect(cards.getAllByRole('listitem')).toHaveLength(2)
+  expect(cards.getByText('demo [1].mp4')).toBeTruthy()
+  expect(cards.getByText('Video · MP4')).toBeTruthy()
+  expect(cards.getByText('Image · PNG')).toBeTruthy()
+  expect(document.querySelector('img,video,audio,iframe,a[href]')).toBeNull()
+  expect(openNote).not.toHaveBeenCalled()
+  fireEvent.click(
+    cards.getByRole('button', { name: /Open note in BrainBro to view demo/ }),
+  )
+  expect(openNote).toHaveBeenCalledWith(url)
+  expect(host.requestProfile).toHaveBeenCalledTimes(2)
+  await choose('Work server · Remote')
+  expect(screen.queryByLabelText('Attachments')).toBeNull()
 })
 
 test('loads revision pages on demand and compares the selected revision in the active profile', async () => {

@@ -117,7 +117,13 @@ def file_receipt(result, url):
     markdown = f"![{alt}]({src})"
     if result.get("markdown") != markdown:
         raise invalid()
-    return {"id": file_id, "kind": kind, "markdown": markdown}
+    receipt = {"id": file_id, "kind": kind, "markdown": markdown, "filename": filename}
+    size = result.get("size")
+    if size is not None:
+        if type(size) is not int or not 0 <= size < 2**53:
+            raise invalid()
+        receipt["size"] = size
+    return receipt
 
 
 class NotebookManager:

@@ -307,6 +307,8 @@ def test_file_import_http_contract(live_server, user, tmp_path, settings, monkey
     attachment = NoteImage.objects.get(pk=receipt["id"])
     assert attachment.note_id is None and attachment.unused_since
     assert receipt["kind"] == "file"
+    assert receipt["filename"] == "notes [draft].txt"
+    assert receipt["size"] == len(b"Fixture")
     assert receipt["markdown"] == rf"![notes \[draft\].txt]({attachment.src})"
     assert url not in str(receipt)
     assert store.sync_status()["pending"] == 0

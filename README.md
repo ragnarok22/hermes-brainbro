@@ -214,8 +214,9 @@ rejects common token and signature parameters, including encoded names.
 Check the entire URL for private data before sending it to Hermes.
 
 Importing alone leaves the file unattached. Include the returned `markdown`
-unchanged in one `brainbro_remember` or `brainbro_update` call, or save the
-draft in Desktop. BrainBro removes unused files after seven days. Imports
+unchanged in a note (`brainbro_create_note` or `brainbro_edit_note`), a managed
+memory (`brainbro_remember` or `brainbro_update`), or a Desktop draft and save
+it. BrainBro removes unused files after seven days. Imports
 are never queued or automatically retried. A timeout can leave the download
 running on the server. Check BrainBro before retrying. For slow downloads,
 adjust **File import timeout** in the profile's Memory settings.
@@ -238,12 +239,19 @@ operations remain available without file import.
 | Compare revisions | Choose **Read full note → View history**. Select a saved version to compare it with the note as opened. History is read-only; use **Open in BrainBro** to restore a revision. |
 | Edit the notebook | In **Collections**, an agent in `read-write` mode with the required permissions can create subcollections and notes, edit Markdown, add notes to collections, or archive notes. |
 | Attach a file | In a new or existing note, expand **Attach a file from a URL**, enter the public link and choose **Import file**. Review the Markdown and choose **Save note**. |
+| View an attachment | Choose **Read full note** and use the attachment card to open the note in BrainBro. Desktop does not download files or render remote images. |
 | Check the connection or queue | Open **Connection & sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** shows the first pending change. **Inspect pending operations** lists IDs, age, sync attempts and any retry restrictions. |
 | Retry a pending write | In read-write mode with a writable token, use **Retry sync** to confirm and attempt one queued operation. |
 
 Search runs through the selected agent, local or remote. Results and drafts
 stay in place as you switch sections and clear when you switch agents. The
 token stays on the backend.
+
+Attachment cards recognize BrainBro's inline `![name](attachments/UUID.ext)`
+links. Desktop keeps the last 50 import receipts in memory for the selected
+agent to show original filenames and sizes. When only the note Markdown is
+available, cards show the link label and file format. Unnamed images get a
+numbered label.
 
 <details>
 <summary>Notebook editing, counts, and manual retries</summary>
@@ -287,7 +295,7 @@ the scope is empty, the plugin blocks access rather than picking a replacement.
 <details>
 <summary>Pending writes, conflicts, and collection changes</summary>
 
-- Native `MEMORY.md` changes in hybrid mode and direct BrainBro writes share
+- Native `MEMORY.md` changes in hybrid mode and managed memory writes share
   a durable queue under the profile's `brainbro-memory/` directory. After each
   completed primary turn in read-write mode, up to five operations replay in
   order and stop on the first failure. The queue and first error survive restarts.

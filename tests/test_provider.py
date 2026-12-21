@@ -121,7 +121,7 @@ def test_file_import_is_explicit_and_revalidates_the_profile(hermes, monkeypatch
         {**receipt, "src": src, "filename": "photo.png", "source_url": url},
     ]
     imported = json.loads(provider.handle_tool_call("brainbro_import_file", args))
-    assert imported == {**receipt, "note_saved": False}
+    assert imported == {**receipt, "filename": "photo.png", "note_saved": False}
     remote.assert_called_with("import_file", args)
 
     def rotate(name, params):

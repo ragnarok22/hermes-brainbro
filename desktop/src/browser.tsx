@@ -7,6 +7,7 @@ import {
   type ProfileRoute,
 } from '@hermes/plugin-sdk'
 import { type FormEvent, useId, useRef, useState } from 'react'
+import { Attachments, type FileInfo } from './attachments'
 import { type Collection, CollectionTree } from './collection-tree'
 import { describeError } from './errors'
 import { History } from './history'
@@ -44,7 +45,7 @@ type Result =
 type ReadMethod = 'list' | 'detail' | 'stats' | 'collections'
 type ReadSuccess = Extract<Result, { success: true }>
 type MutationResult =
-  | { success: true; id: string; markdown?: string }
+  | ({ success: true; markdown?: string } & FileInfo)
   | { success: false; code: string; during_import?: boolean }
 type Editor = {
   type: 'new' | 'edit'
@@ -220,6 +221,7 @@ export function CollectionBrowser({
   const [catalog, setCatalog] = useState<Catalog | null>(null)
   const [selected, setSelected] = useState('')
   const [editor, setEditor] = useState<Editor | null>(null)
+  const [imports, setImports] = useState(() => new Map<string, FileInfo>())
   const [collectionName, setCollectionName] = useState('')
   const [collectionKind, setCollectionKind] = useState('resource')
   const [organizeTo, setOrganizeTo] = useState('')
@@ -405,6 +407,15 @@ export function CollectionBrowser({
           )
           return false
         }
+        const { id, kind, filename, size } = result
+        setImports((previous) => {
+          const next = new Map(previous)
+          next.delete(id)
+          next.set(id, { id, kind, filename, size })
+          const oldest = next.keys().next()
+          if (next.size > 50 && !oldest.done) next.delete(oldest.value)
+          return next
+        })
         setEditor({ ...editor, body, fileUrl: '' })
         setNotice('File imported into the draft. Save the note to keep it.')
         return true
@@ -586,6 +597,11 @@ export function CollectionBrowser({
       <article className="bb-notebook-note" aria-label="Note detail">
         <h3>{detail.title || 'Untitled note'}</h3>
         <p className="bb-notebook-excerpt">{detail.body}</p>
+        <Attachments
+          body={detail.body}
+          imports={imports}
+          open={openNote ? open : undefined}
+        />
         {detail.truncated ? (
           <p>
             Note exceeds the display limit. Open BrainBro for the full text.
@@ -757,6 +773,7 @@ export function CollectionBrowser({
             }
           />
         </label>
+        <Attachments body={editor.body} imports={imports} />
         {can('import_file') ? (
           <details className="bb-notebook-disclosure">
             <summary>Attach a file from a URL</summary>
