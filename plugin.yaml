@@ -23,6 +23,8 @@ provides_tools:
   - brainbro_list_collections
   - brainbro_list_notes
   - brainbro_get_note
+  - brainbro_list_revisions
+  - brainbro_get_revision
   - brainbro_create_collection
   - brainbro_create_note
   - brainbro_edit_note

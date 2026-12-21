@@ -153,6 +153,12 @@ def _read_operation(store, params, operation):
             return store.browse(**page(params), collection_id=_selected_collection(params))
         case "detail":
             return store.detail(_note_id(params))
+        case "revisions":
+            return store.history(_note_id(params), **page(params))
+        case "revision":
+            return store.history(
+                _note_id(params), revision_id=checked_id(params.get("revision_id"))
+            )
         case "stats":
             return store.stats(_selected_collection(params))
         case _:
@@ -178,6 +184,14 @@ def list_rpc(params: dict, *, session_id: str | None = None) -> dict:
 
 def detail_rpc(params: dict, *, session_id: str | None = None) -> dict:
     return _read_rpc(params, "detail")
+
+
+def revisions_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    return _read_rpc(params, "revisions")
+
+
+def revision_rpc(params: dict, *, session_id: str | None = None) -> dict:
+    return _read_rpc(params, "revision")
 
 
 def stats_rpc(params: dict, *, session_id: str | None = None) -> dict:

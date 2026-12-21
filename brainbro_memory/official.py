@@ -1,11 +1,13 @@
 """Validated access to the official, general-purpose BrainBro MCP API."""
 
+from datetime import datetime
 from uuid import UUID
 
 from .client import BrainBroError, ErrorCode
 
 READ = {"search_items", "get_item", "get_items", "list_collections", "list_collection_items"}
 WRITE = {"capture", "edit_note", "archive"}
+HISTORY = {"list_revisions", "get_revision"}
 WHOLE_ACCOUNT = {"list_inbox", "list_boards", "publish_note", "list_blogs"}
 
 
@@ -36,6 +38,30 @@ def rows(result, key, limit=None):
     ):
         raise invalid()
     return values
+
+
+def revision_summary(row):
+    summary = {"id": uuid(row.get("id"))}
+    for key, limit in (
+        ("title", 500),
+        ("by", 200),
+        ("via", 32),
+        ("saved_at", 64),
+        ("started_at", 64),
+    ):
+        value = row.get(key)
+        if not isinstance(value, str) or len(value) > limit:
+            raise invalid()
+        if key.endswith("_at"):
+            try:
+                if datetime.fromisoformat(value).tzinfo is None:
+                    raise invalid()
+            except ValueError:
+                raise invalid() from None
+        summary[key] = value
+    if row.get("restored_from") is not None:
+        summary["restored_from"] = uuid(row["restored_from"])
+    return summary
 
 
 class OfficialAPI:
@@ -184,3 +210,38 @@ class OfficialAPI:
         ):
             raise invalid()
         return rows(result, "items", limit), total
+
+    def revisions(self, note_id, offset, limit):
+        result = self.client.call(
+            "list_revisions", {"id": note_id, "offset": offset, "limit": limit}
+        )
+        revisions = [revision_summary(row) for row in rows(result, "revisions", limit)]
+        total = result.get("total")
+        if (
+            type(total) is not int
+            or total < len(revisions)
+            or len({row["id"] for row in revisions}) != len(revisions)
+        ):
+            raise invalid()
+        return {
+            "revisions": revisions,
+            "total": total,
+            "next_offset": offset + limit if offset + limit < total else None,
+        }
+
+    def revision(self, note_id, revision_id):
+        result = self.client.call("get_revision", {"revision_id": revision_id})
+        summary = revision_summary(result)
+        body = result.get("body")
+        if (
+            summary["id"] != revision_id
+            or uuid(result.get("note_id")) != note_id
+            or not isinstance(body, str)
+        ):
+            raise invalid()
+        return {
+            **summary,
+            "note_id": note_id,
+            "body": body[:100000],
+            "truncated": len(body) > 100000,
+        }

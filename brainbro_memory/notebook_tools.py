@@ -44,6 +44,20 @@ READ_NOTEBOOK = [
     ),
 ]
 
+HISTORY_TOOLS = [
+    tool(
+        "list_revisions",
+        "List a note's revision history newest first, with authors and dates.",
+        {"id": ID, **PAGE},
+        optional=PAGE,
+    ),
+    tool(
+        "get_revision",
+        "Read one revision of note id. Compare with get_note. Only the user can restore in BrainBro.",
+        {"id": ID, "revision_id": ID},
+    ),
+]
+
 WRITE_NOTEBOOK = [
     tool(
         "create_collection",
@@ -100,4 +114,10 @@ def read(manager, action, args):
         )
     if action == "get_note":
         return manager.store.detail(checked_id(args.get("id")))
+    if action == "list_revisions":
+        return manager.store.history(checked_id(args.get("id")), **page(args))
+    if action == "get_revision":
+        return manager.store.history(
+            checked_id(args.get("id")), revision_id=checked_id(args.get("revision_id"))
+        )
     raise NotebookError("invalid_arguments", "Unknown notebook action.")

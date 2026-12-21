@@ -11,6 +11,7 @@ import pytest
 from brainbro_memory import register
 from brainbro_memory.client import BrainBroClient, BrainBroError, ErrorCode
 from brainbro_memory.official import READ, WRITE
+from brainbro_memory.outbox import item_key
 from brainbro_memory.store import MemoryStore
 
 
@@ -349,6 +350,65 @@ def test_notebook_catalog_and_selected_browsing(desktop_rpc, remote, notebook, h
     assert details["collections"] == [remote.root]
     hermes.env["BRAINBRO_MODE"] = "recall-only"
     assert not any(desktop_rpc("collections")["capabilities"].values())
+
+
+def test_history_is_read_only_and_bound_to_visible_note(desktop_rpc, notebook, remote, hermes):
+    hermes.env["BRAINBRO_MODE"] = "recall-only"
+    note_id = notebook.item["id"]
+    assert not desktop_rpc("detail", id=note_id)["history_available"]
+    assert desktop_rpc("revisions", id=note_id)["code"] == "unsupported_feature"
+    remote.tools.return_value = READ | {"list_revisions", "get_revision"}
+    stamp = "2026-12-20T15:02:00Z"
+    summary = {
+        "id": str(uuid4()),
+        "title": "Old title",
+        "saved_at": stamp,
+        "started_at": stamp,
+        "by": "user",
+        "via": "web",
+        "restored_from": str(uuid4()),
+    }
+    revision = {**summary, "body": "Previous text", "note_id": note_id}
+
+    def respond(name, args):
+        if name == "list_revisions":
+            assert args == {"id": note_id, "offset": 0, "limit": 1}
+            return {"total": 2, "revisions": [{**summary, "secret": "hidden"}]}
+        if name == "get_revision":
+            assert args == {"revision_id": summary["id"]}
+            return revision
+        return notebook.respond(name, args)
+
+    remote.side_effect = respond
+    provider = hermes.provider.BrainBroMemoryProvider()
+    provider.initialize("test", agent_context="primary")
+    names = {schema["name"] for schema in provider.get_tool_schemas()}
+    assert {"brainbro_list_revisions", "brainbro_get_revision"} <= names
+    assert "brainbro_edit_note" not in names
+    params = {"id": note_id, "limit": 1}
+    listing = desktop_rpc("revisions", **params)
+    assert listing == {"success": True, "total": 2, "next_offset": 1, "revisions": [summary]}
+    assert json.loads(provider.handle_tool_call("brainbro_list_revisions", params))[
+        "revisions"
+    ] == [summary]
+    args = {"id": note_id, "revision_id": summary["id"]}
+    assert (
+        json.loads(provider.handle_tool_call("brainbro_get_revision", args))["body"]
+        == revision["body"]
+    )
+    assert desktop_rpc("revision", **args)["body"] == revision["body"]
+    revision["note_id"] = str(uuid4())
+    assert desktop_rpc("revision", **args)["code"] == "invalid_response"
+    summary["saved_at"] = "bad"
+    assert desktop_rpc("revisions", **params)["code"] == "invalid_response"
+    store = MemoryStore(
+        BrainBroClient(hermes.profile.profile_settings(hermes.home)), hermes.home, primary=False
+    )
+    with store.outbox.transaction() as db:
+        db.execute("INSERT INTO tombstone VALUES (?, 1)", (item_key(note_id),))
+    remote.reset_mock()
+    assert desktop_rpc("revision", **args)["code"] == "recall_blocked"
+    assert not any(c.args[0] == "get_revision" for c in remote.call_args_list)
 
 
 def test_notebook_explicit_writes_and_receipts(desktop_rpc, notebook, remote, queued_store):

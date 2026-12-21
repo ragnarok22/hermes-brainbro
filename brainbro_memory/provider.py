@@ -15,7 +15,7 @@ from agent.memory_provider import MemoryProvider, RecallStatus, is_trivial_promp
 from .client import BrainBroClient, BrainBroError, error_message
 from .config import SettingsError, schema
 from .management import ACTIONS, NotebookError, NotebookManager, checked_id
-from .notebook_tools import READ_NOTEBOOK, WRITE_NOTEBOOK, read
+from .notebook_tools import HISTORY_TOOLS, READ_NOTEBOOK, WRITE_NOTEBOOK, read
 from .profile import (
     ProfileError,
     active_profile_home,
@@ -66,7 +66,8 @@ IMPORT_TOOL: dict = {
     },
 }
 
-NOTEBOOK_NAMES = {tool["name"] for tool in [*READ_NOTEBOOK, *WRITE_NOTEBOOK, IMPORT_TOOL]}
+OPTIONAL_WRITES = [*WRITE_NOTEBOOK, IMPORT_TOOL]
+NOTEBOOK_NAMES = {tool["name"] for tool in READ_NOTEBOOK + HISTORY_TOOLS + OPTIONAL_WRITES}
 
 WRITE_TOOLS = [
     {
@@ -271,7 +272,7 @@ class BrainBroMemoryProvider(MemoryProvider):
     def get_tool_schemas(self):
         # Hermes registers dispatch routes before initialize(), then collects model-facing schemas.
         if self._registering_tools:
-            return READ_TOOLS + WRITE_TOOLS + READ_NOTEBOOK + WRITE_NOTEBOOK + [IMPORT_TOOL]
+            return READ_TOOLS + WRITE_TOOLS + READ_NOTEBOOK + HISTORY_TOOLS + OPTIONAL_WRITES
         session = self._active_session()
         if session is None:
             return []
@@ -279,17 +280,15 @@ class BrainBroMemoryProvider(MemoryProvider):
         if not session.primary or session.recall_disabled:
             return tools
         tools.extend(READ_NOTEBOOK)
-        if session.writable:
-            if session.features is None:
-                self._connection_status(session)
-                if self._active_session() is not session:
-                    return []
-            features = session.features or set()
-            tools.extend(
-                tool
-                for tool in [*WRITE_NOTEBOOK, IMPORT_TOOL]
-                if tool["name"].removeprefix("brainbro_") in features
-            )
+        if session.features is None:
+            self._connection_status(session)
+            if self._active_session() is not session:
+                return []
+        features = session.features or set()
+        optional = HISTORY_TOOLS + (OPTIONAL_WRITES if session.writable else [])
+        tools.extend(
+            tool for tool in optional if tool["name"].removeprefix("brainbro_") in features
+        )
         return tools
 
     def _connection_status(self, session):

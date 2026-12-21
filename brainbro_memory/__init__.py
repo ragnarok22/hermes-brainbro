@@ -20,6 +20,8 @@ def register(ctx):
         manage_rpc,
         queue_page_rpc,
         retry_sync_rpc,
+        revision_rpc,
+        revisions_rpc,
         search_rpc,
         stats_rpc,
         status_rpc,
@@ -36,6 +38,8 @@ def register(ctx):
         register_rpc("desktop.retry_sync", retry_sync_rpc)
         register_rpc("desktop.list", list_rpc)
         register_rpc("desktop.detail", detail_rpc)
+        register_rpc("desktop.revisions", revisions_rpc)
+        register_rpc("desktop.revision", revision_rpc)
         register_rpc("desktop.stats", stats_rpc)
         register_rpc("desktop.queue_page", queue_page_rpc)
         register_rpc("desktop.collections", collections_rpc)

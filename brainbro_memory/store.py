@@ -6,7 +6,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from .client import BrainBroError, ErrorCode, error_message
 from .management import ACTIONS
-from .official import WRITE, OfficialAPI, conflict, invalid, rows, uuid
+from .official import HISTORY, WRITE, OfficialAPI, conflict, invalid, rows, uuid
 from .outbox import Outbox, fact_key, fingerprint, reconciliation
 
 logger = logging.getLogger(__name__)
@@ -127,6 +127,8 @@ class MemoryStore:
             }
         writable = WRITE <= names
         features = ["browse", "detail", "stats"]
+        if HISTORY <= names and not local["recall_blocked"]:
+            features.extend(sorted(HISTORY))
         if self.writable and not local["recall_blocked"]:
             features.extend(action for action, tool in ACTIONS.items() if tool in names)
         return {
@@ -218,7 +220,8 @@ class MemoryStore:
 
     def detail(self, note_id):
         self.outbox.ensure_recall()
-        scope, _ = self.api.verify()
+        parents, names, _ = self.api.verified_collections()
+        scope = frozenset(parents)
         item = self.api.get(note_id, scope)
         note = self._note(item, "body")
         if not self.outbox.filter_visible([note]):
@@ -232,10 +235,26 @@ class MemoryStore:
             "truncated": len(body) > 100000,
             "version": version if isinstance(version, str) and 1 <= len(version) <= 64 else None,
             "collections": sorted(members & scope),
+            "history_available": HISTORY <= names,
             "editable": (
                 members <= scope and item.get("published_at") is None and len(body) <= 100000
             ),
         }
+
+    def history(self, note_id, *, revision_id=None, offset=0, limit=10):
+        # get_revision only takes a revision UUID. Bind it to a currently
+        # visible note and recheck local suppressions after the network call.
+        note = self.detail(note_id)
+        if not note["history_available"]:
+            raise BrainBroError("History unavailable.", code=ErrorCode.UNSUPPORTED_FEATURE)
+        result = (
+            self.api.revision(note_id, revision_id)
+            if revision_id
+            else self.api.revisions(note_id, offset, limit)
+        )
+        if not self.outbox.filter_visible([note]):
+            raise BrainBroError("Note suppressed.", code=ErrorCode.RECALL_BLOCKED)
+        return result
 
     def stats(self, collection_id=None):
         self.outbox.ensure_recall()

@@ -264,6 +264,9 @@ def test_manual_notebook_http_contract(live_server, user, tmp_path):
     )
     detail = store.detail(note_id)
     assert detail["body"] == "**Updated**"
+    assert detail["history_available"]
+    latest = store.history(note_id, offset=0, limit=1)["revisions"][0]
+    assert store.history(note_id, revision_id=latest["id"])["body"] == detail["body"]
     manager.mutate(
         "organize_note",
         {"id": note_id, "version": detail["version"], "collection_id": str(first.id)},

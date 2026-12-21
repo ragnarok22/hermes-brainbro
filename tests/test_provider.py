@@ -137,7 +137,7 @@ def test_file_import_is_explicit_and_revalidates_the_profile(hermes, monkeypatch
 def test_tools_and_lifecycle(hermes, initialized):
     provider, store = initialized
     other = hermes.provider.BrainBroMemoryProvider()
-    assert len(other.get_tool_schemas()) == 14
+    assert len(other.get_tool_schemas()) == 16
     assert next(entry for entry in other.get_config_schema() if entry["key"] == "api_token")[
         "secret"
     ]
