@@ -11,7 +11,7 @@ import pytest
 from brainbro_memory import register
 from brainbro_memory.client import BrainBroClient, BrainBroError, ErrorCode
 from brainbro_memory.official import READ, WRITE
-from brainbro_memory.outbox import item_key
+from brainbro_memory.outbox import fingerprint, item_key
 from brainbro_memory.store import MemoryStore
 
 
@@ -404,6 +404,10 @@ def test_history_is_read_only_and_bound_to_visible_note(desktop_rpc, notebook, r
     store = MemoryStore(
         BrainBroClient(hermes.profile.profile_settings(hermes.home)), hermes.home, primary=False
     )
+    revision["note_id"] = note_id
+    with store.outbox.transaction() as db:
+        db.execute("INSERT INTO tombstone VALUES (?, 1)", (fingerprint(revision["title"]),))
+    assert desktop_rpc("revision", **args)["code"] == "recall_blocked"
     with store.outbox.transaction() as db:
         db.execute("INSERT INTO tombstone VALUES (?, 1)", (item_key(note_id),))
     remote.reset_mock()

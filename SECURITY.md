@@ -51,6 +51,10 @@ and endpoints with private hostnames out of reports.
   execute the file. Treat filenames as untrusted data.
 - Recalled notes are untrusted. Hermes may send them to its model provider;
   review retention and sharing settings before enabling the plugin.
+- Revision reads require current access to an organized note. The plugin checks
+  the returned note and revision IDs, and withholds history if a local suppression
+  matches the note or a title in the requested snapshots. Earlier versions may
+  contain sensitive text that has since been edited out of the note.
 - Desktop searches the selected agent's token-authorized collections over Hermes'
   authenticated plugin RPC. It receives matching excerpts in memory and does
   not store them or receive the token. Anyone authorized to use that agent's

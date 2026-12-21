@@ -252,7 +252,9 @@ class MemoryStore:
             if revision_id
             else self.api.revisions(note_id, offset, limit)
         )
-        if not self.outbox.filter_visible([note]):
+        snapshots = [result] if revision_id else result["revisions"]
+        identities = [note, *({"id": note_id, "title": row["title"]} for row in snapshots)]
+        if len(self.outbox.filter_visible(identities)) != len(identities):
             raise BrainBroError("Note suppressed.", code=ErrorCode.RECALL_BLOCKED)
         return result
 
