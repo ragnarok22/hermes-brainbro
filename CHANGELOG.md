@@ -2,17 +2,30 @@
 
 ## Unreleased
 
-- Support BrainBro 1.4.0 file imports from public URLs through
-  `brainbro_import_file` and the Desktop note editor. Keep BrainBro 1.3.0
-  compatible for memory and notebook operations.
+## [0.3.0] — 2026-12-21
+
+### Added
+
+- Import files from public URLs with `brainbro_import_file` or the Desktop
+  note editor. Imports require BrainBro 1.4.0+ and Capture permission.
+  Memory and notebook operations remain compatible with BrainBro 1.3.0.
+- Navigate between Desktop notebook sections using a collapsible sidebar.
+- Inspect the first pending change, sync attempts, retry window and reasons
+  for blocked sync in the agent and Desktop. Existing queues are preserved.
+
+### Fixed
+
+- Give file imports a separate 30-second timeout, configurable with
+  `BRAINBRO_IMPORT_TIMEOUT`. Reject common signed URLs and hide the import
+  tool when the server or profile does not support it.
+- Distinguish timeouts, rate limits and access errors without exposing server text.
+- Report the installed plugin version during MCP initialization.
+
+### Changed
+
+- Prefer verified stable releases in the agent installation instructions.
 - Verify file imports and attachment retention against the pinned BrainBro
   1.4.0 backend with PostgreSQL.
-- Give file imports a separate 30-second timeout, reject common signed links
-  and expose the import tool only when the server and profile support it.
-- Report the installed plugin version during MCP initialization.
-- Show the first pending change, attempt history, retry window and reasons
-  for blocked sync in the agent and Desktop. Preserve existing queues.
-  Distinguish timeouts, rate limits and access errors without exposing server text.
 - Update Ruff, ty, PyYAML, Biome, TypeScript, jsdom and Desktop test dependencies.
 
 ## [0.2.0] — 2026-12-10
