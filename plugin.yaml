@@ -20,6 +20,14 @@ provides_tools:
   - brainbro_update
   - brainbro_forget
   - brainbro_import_file
+  - brainbro_list_collections
+  - brainbro_list_notes
+  - brainbro_get_note
+  - brainbro_create_collection
+  - brainbro_create_note
+  - brainbro_edit_note
+  - brainbro_organize_note
+  - brainbro_archive_note
 requires_env:
   - BRAINBRO_MCP_URL
 optional_env:

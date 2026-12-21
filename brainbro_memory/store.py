@@ -5,6 +5,7 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 
 from .client import BrainBroError, ErrorCode, error_message
+from .management import ACTIONS
 from .official import WRITE, OfficialAPI, conflict, invalid, rows, uuid
 from .outbox import Outbox, fact_key, fingerprint, reconciliation
 
@@ -126,8 +127,8 @@ class MemoryStore:
             }
         writable = WRITE <= names
         features = ["browse", "detail", "stats"]
-        if self.writable and not local["recall_blocked"] and "import_file" in names:
-            features.append("import_file")
+        if self.writable and not local["recall_blocked"]:
+            features.extend(action for action, tool in ACTIONS.items() if tool in names)
         return {
             **local,
             "connected": True,

@@ -180,6 +180,8 @@ class NotebookManager:
 
     def _edit_arguments(self, params, scope):
         note = self._note_for_write(params, scope)
+        if len(note["body"]) > 100000:
+            raise NotebookError("note_too_large", "Open this note in BrainBro to edit it.")
         return {
             "id": uuid(note["id"]),
             "version": note["version"],

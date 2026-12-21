@@ -137,7 +137,7 @@ def test_file_import_is_explicit_and_revalidates_the_profile(hermes, monkeypatch
 def test_tools_and_lifecycle(hermes, initialized):
     provider, store = initialized
     other = hermes.provider.BrainBroMemoryProvider()
-    assert len(other.get_tool_schemas()) == 6
+    assert len(other.get_tool_schemas()) == 14
     assert next(entry for entry in other.get_config_schema() if entry["key"] == "api_token")[
         "secret"
     ]
@@ -272,6 +272,9 @@ def test_readonly_and_failed_local_mutation(hermes):
         assert {tool["name"] for tool in provider.get_tool_schemas()} == {
             "brainbro_status",
             "brainbro_search",
+            "brainbro_list_collections",
+            "brainbro_list_notes",
+            "brainbro_get_note",
         }
         prompt = provider.system_prompt_block()
         assert "read-only" in prompt and "untrusted" in prompt
@@ -280,6 +283,8 @@ def test_readonly_and_failed_local_mutation(hermes):
             "brainbro_update",
             "brainbro_forget",
             "brainbro_import_file",
+            "brainbro_create_note",
+            "brainbro_archive_note",
         ):
             assert name not in prompt
             result = provider.handle_tool_call(name, {"text": "uv"})

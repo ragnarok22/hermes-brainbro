@@ -179,6 +179,23 @@ from BrainBro; recall-only mode does not change the token's server-side permissi
 The last four tools require a primary agent in `read-write` mode.
 A queued write is only confirmed once it syncs to BrainBro.
 
+Primary agents also have direct notebook tools. These operate independently
+of managed memories and the sync queue. Ask for a specific destination,
+for example: “Create a Project notes subcollection under Work, and save a
+note there with the meeting agenda.”
+
+| Tool | Purpose |
+| --- | --- |
+| `brainbro_list_collections` | Discover authorized collections, parents, counts and available actions. |
+| `brainbro_list_notes` / `brainbro_get_note` | Browse one collection or read a note and its current version. |
+| `brainbro_create_collection` / `brainbro_create_note` | Create a subcollection or a Markdown note at a chosen destination. |
+| `brainbro_edit_note` / `brainbro_organize_note` | Edit a versioned note or add another collection membership. |
+| `brainbro_archive_note` | Archive a versioned note with explicit confirmation. |
+
+Direct changes require `read-write` and the corresponding server permission.
+After an uncertain create, verify the note in BrainBro. Reuse `operation_id`
+with the same draft for a safe retry. Refresh permissions with `brainbro_status`.
+
 ### Attach a file
 
 Hermes offers `brainbro_import_file` when the scoped server advertises it

@@ -1,3 +1,4 @@
+import json
 import sqlite3
 import time
 from contextlib import closing
@@ -284,6 +285,50 @@ def notebook(hermes, remote):
     return SimpleNamespace(
         item=item, second=second, created=created, catalog=catalog, respond=respond
     )
+
+
+def test_agent_uses_the_same_notebook_permissions_and_versions(hermes, remote, notebook):
+    provider = hermes.provider.BrainBroMemoryProvider()
+    provider.initialize("test", agent_context="primary")
+
+    def ask(action, **params):
+        return json.loads(provider.handle_tool_call("brainbro_" + action, params))
+
+    names = {entry["name"] for entry in provider.get_tool_schemas()}
+    assert "brainbro_create_note" in names and "brainbro_archive_note" in names
+    assert len(ask("list_collections")["collections"]) == 2
+    assert ask("list_notes", collection_id=remote.root, limit=0)["code"] == "invalid_arguments"
+    note_id = ask("list_notes", collection_id=remote.root)["items"][0]["id"]
+    version = ask("get_note", id=note_id)["version"]
+    assert ask("create_collection", parent_id=remote.root, name="Work")["id"] == notebook.created
+    params = {"title": "Plan", "body": "Draft", "collection_id": notebook.second}
+    remote.side_effect = [notebook.catalog, BrainBroError("lost response")]
+    lost = ask("create_note", **params)
+    assert "error" in lost and "lost response" not in lost["error"]
+    remote.side_effect = notebook.respond
+    assert ask("create_note", **params, operation_id=lost["operation_id"])["id"] == notebook.created
+    remote.assert_called_with(
+        "capture",
+        {
+            "kind": "note",
+            "title": "Plan",
+            "text": "Draft",
+            "collection_id": notebook.second,
+            "idempotency_key": lost["operation_id"],
+        },
+    )
+    assert (
+        ask("edit_note", id=note_id, version="stale", title="New", body="")["code"]
+        == "version_conflict"
+    )
+    item = {"id": note_id, "version": version}
+    assert ask("edit_note", **item, title="New", body="Edited")["id"] == note_id
+    assert ask("organize_note", **item, collection_id=notebook.second)["id"] == note_id
+    assert ask("archive_note", **item)["code"] == "confirmation_required"
+    remote.tools.return_value = READ
+    assert ask("archive_note", **item, confirm=True)["code"] == "permission_denied"
+    assert "brainbro_archive_note" not in {entry["name"] for entry in provider.get_tool_schemas()}
+    assert not ask("status")["pending"]
 
 
 def test_notebook_catalog_and_selected_browsing(desktop_rpc, remote, notebook, hermes):

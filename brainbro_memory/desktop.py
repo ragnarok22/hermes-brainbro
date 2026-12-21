@@ -7,6 +7,7 @@ from hermes_constants import profile_name_for_home
 
 from .client import BrainBroClient, BrainBroError, error_message
 from .management import NotebookError, NotebookManager, checked_id
+from .notebook_tools import page
 from .profile import ProfileError, active_profile_home, profile_settings, resolve_profile_settings
 from .store import MemoryStore
 
@@ -132,18 +133,6 @@ def retry_sync_rpc(params: dict, *, session_id: str | None = None) -> dict:
         return _local_state_unavailable()
 
 
-def _page(params):
-    offset, limit = params.get("offset", 0), params.get("limit", 10)
-    if (
-        type(offset) is not int
-        or type(limit) is not int
-        or not 0 <= offset <= 100000
-        or not 1 <= limit <= 20
-    ):
-        raise DesktopError("invalid_arguments", "Use a bounded page offset and limit.")
-    return {"offset": offset, "limit": limit}
-
-
 def _selected_collection(params):
     selected = params.get("collection_id")
     return checked_id(selected) if selected is not None else None
@@ -159,9 +148,9 @@ def _note_id(params):
 def _read_operation(store, params, operation):
     match operation:
         case "queue_page":
-            return store.queue_page(**_page(params))
+            return store.queue_page(**page(params))
         case "list":
-            return store.browse(**_page(params), collection_id=_selected_collection(params))
+            return store.browse(**page(params), collection_id=_selected_collection(params))
         case "detail":
             return store.detail(_note_id(params))
         case "stats":

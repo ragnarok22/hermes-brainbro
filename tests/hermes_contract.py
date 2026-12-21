@@ -193,7 +193,13 @@ def verify_profiles(home: Path, requests: list, writable: set, attempts: list) -
                     _memory_manager=manager, enabled_toolsets=["memory"], tools=[]
                 )
                 inject_tools(agent)
-                expected_tools = {"brainbro_status", "brainbro_search"}
+                expected_tools = {
+                    "brainbro_status",
+                    "brainbro_search",
+                    "brainbro_list_collections",
+                    "brainbro_list_notes",
+                    "brainbro_get_note",
+                }
                 if profile == "beta":
                     expected_tools.update(
                         (
@@ -207,6 +213,7 @@ def verify_profiles(home: Path, requests: list, writable: set, attempts: list) -
                     assert manager.has_tool("brainbro_forget")
                     # Registered for dispatch but hidden from the model without Capture.
                     assert manager.has_tool("brainbro_import_file")
+                    assert manager.has_tool("brainbro_edit_note")
                 assert {tool["function"]["name"] for tool in agent.tools} == expected_tools
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
                 assert provider.recall_status().count == 1
