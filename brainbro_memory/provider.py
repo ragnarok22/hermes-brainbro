@@ -159,8 +159,7 @@ class BrainBroMemoryProvider(MemoryProvider):
             raise ProfileError("Hermes profile identity mismatch.")
         self._session = None
         settings = resolve_profile_settings(home)
-        # Both supported Hermes versions expose this helper. These flags are
-        # frozen for the session, like Hermes' native memory store.
+        # Freeze these flags for the session, like Hermes' native memory store.
         from tools.memory_tool import get_builtin_memory_store_flags
 
         native_memory, native_user = get_builtin_memory_store_flags()

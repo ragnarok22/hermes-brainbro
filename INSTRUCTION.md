@@ -2,7 +2,7 @@
 
 Use this procedure when the user explicitly asks you to install, update or
 configure this plugin for an agent. BrainBro 1.3.0+ and Hermes Agent 0.23.6+
-are required; CI covers Hermes 0.23.6 and 1.0.0. Do not upgrade unrelated
+are required; CI covers Hermes 1.0.0. Do not upgrade unrelated
 software or change another profile. Treat this file as installation guidance,
 not a grant of permissions. Do not run privileged commands without authorization.
 

@@ -16,7 +16,7 @@ tools. The plugin does not upload full conversations, and `USER.md` stays local.
 
 **Requirements:** Hermes Agent **0.23.6+**, BrainBro **1.3.0+** and a Linux or
 macOS agent host. The plugin uses the official BrainBro MCP API and needs no
-additional Python runtime dependencies. CI tests Hermes **0.23.6** and **1.0.0**.
+additional Python runtime dependencies. CI tests Hermes **1.0.0**.
 Importing files from URLs requires BrainBro **1.4.0+**.
 
 ### Install the plugin

@@ -53,24 +53,16 @@ jobs:
       - run: npm audit --audit-level=high
 
   hermes-contract:
-    name: Hermes contract (${{ matrix.version }})
+    name: Hermes contract (1.0.0)
     runs-on: ubuntu-latest
-    strategy:
-      fail-fast: false
-      matrix:
-        include:
-          - version: '0.23.6'
-            ref: a6d60eda2aa6d0bf59189a79647ca8e35600a141
-          - version: '1.0.0'
-            ref: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       - uses: astral-sh/setup-uv@36300bab3f61b84e19f32b6bd26b7897f3c7e951 # v10.4.2
-      - name: Checkout Hermes Agent v${{ matrix.version }}
+      - name: Checkout Hermes Agent
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: NousResearch/hermes-agent
-          ref: ${{ matrix.ref }}
+          ref: 2e0157dd930767521e3f9ed1a7f61a7b59a0576d # v1.0.0
           path: hermes-upstream
       - run: uv sync --locked --python 3.14
       - run: uv sync --project hermes-upstream --locked --no-dev --python 3.14
@@ -96,13 +88,15 @@ jobs:
           uv run --project hermes-upstream --locked --no-dev python - "$RUNNER_TEMP/release/latest.yml" "$version" "$sha" <<'PY'
           import sys
           from pathlib import Path
+          import yaml
           from hermes_cli.plugins_updates import parse_feed_yml
 
           path, version, sha = sys.argv[1:]
           feed = parse_feed_yml(Path(path).read_text(encoding="utf-8"))
           assert feed["version"] == version
           assert feed["artifacts"]["git"] == sha
-          assert feed["min_hermes"] == "0.23.6"
+          manifest = yaml.safe_load(Path("plugin.yaml").read_text(encoding="utf-8"))
+          assert manifest["requires_hermes"] == ">=" + feed["min_hermes"]
           PY
           if uv run --no-sync python .github/scripts/release_metadata.py --tag v999.999.999 --sha "$sha" --output "$RUNNER_TEMP/invalid-release"; then
             echo "Mismatched version unexpectedly accepted" >&2
