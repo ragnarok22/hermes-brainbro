@@ -87,7 +87,7 @@ def fake_brainbro():
                     "list_collection_items",
                 }
                 if profile in writable:
-                    names.update(("capture", "edit_note", "archive"))
+                    names.update(("capture", "edit_note", "archive", "import_file"))
                 result = {"tools": [{"name": name} for name in names]}
             else:
                 assert method == "tools/call"
@@ -200,12 +200,12 @@ def verify_profiles(home: Path, requests: list, writable: set, attempts: list) -
                             "brainbro_remember",
                             "brainbro_update",
                             "brainbro_forget",
-                            "brainbro_import_file",
                         )
                     )
                     assert manager.has_tool("brainbro_remember")
                     assert manager.has_tool("brainbro_update")
                     assert manager.has_tool("brainbro_forget")
+                    # Registered for dispatch but hidden from the model without Capture.
                     assert manager.has_tool("brainbro_import_file")
                 assert {tool["function"]["name"] for tool in agent.tools} == expected_tools
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
@@ -297,6 +297,7 @@ def verify_primary_memory(profile_home, provider):
     # A newly initialized provider must observe the actual host flags.
     fresh = type(provider)()
     fresh.initialize("primary-memory", agent_context="primary", hermes_home=str(profile_home))
+    assert "brainbro_import_file" in {tool["name"] for tool in fresh.get_tool_schemas()}
     assert "primary store" in fresh.system_prompt_block()
     status = json.loads(fresh.handle_tool_call("brainbro_status", {}))
     assert status["primary_memory_supported"] and status["memory_write_backend"] == "brainbro"
@@ -354,6 +355,7 @@ def verify_native_config(home: Path, endpoint: str) -> None:
             "api_token": "initial-token",
             "mode": "read-write",
             "timeout": 0.5,
+            "import_timeout": 45,
             "recall_limit": 6,
         }
         response = client.put(CONFIG_URL, params=beta_params, json={"values": values})
@@ -389,6 +391,7 @@ def verify_native_config(home: Path, endpoint: str) -> None:
         fields = {field["key"]: field for field in response.json()["fields"]}
         assert fields["recall_limit"]["value"] == "5" and not fields["recall_limit"]["is_set"]
         assert fields["timeout"]["value"] == "0.5"
+        assert fields["import_timeout"]["value"] == "45"
         assert fields["api_token"]["is_set"] and fields["api_token"]["value"] == ""
         assert beta_env.read_text().startswith(OTHER_ENV)
         assert alpha_env.read_bytes() == alpha_original

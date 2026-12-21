@@ -7,6 +7,7 @@ import {
   type ProfileRoute,
 } from '@hermes/plugin-sdk'
 import { type FormEvent, useId, useRef, useState } from 'react'
+import { describeError } from './errors'
 import { useLayoutEffect } from './react-hooks'
 import { requestAgent } from './rpc'
 
@@ -59,6 +60,40 @@ type Editor = {
   started: number
 }
 export type OpenNote = (url: string) => Promise<boolean>
+
+// Check before routing to a remote agent. The agent validates the URL again.
+const privateParam =
+  /^(?:xamz|xgoog)|^(?:key|code|pass|sas)$|(?:token|apikey|accesskey|authkey|secretkey|keyid|keypairid|googleaccessid|secret|password|passwd|pwd|authorization|auth|credential|signature|sig|jwt|session|sessionid|policy|expires|hmac|bearer)$/
+
+function publicFileUrl(url: string) {
+  try {
+    const parsed = new URL(url)
+    if (
+      !['http:', 'https:'].includes(parsed.protocol) ||
+      parsed.username ||
+      parsed.password ||
+      /[#\\\s]/.test(url)
+    )
+      return false
+    let query = parsed.search.slice(1)
+    for (let i = 0; i < 3; i++) {
+      if (/:\/\/[^/?#]*@/.test(query)) return false
+      for (const field of query.split(/[?&;]/)) {
+        const key = field
+          .split('=', 1)[0]
+          .toLowerCase()
+          .replace(/[^a-z0-9]/g, '')
+        if (privateParam.test(key)) return false
+      }
+      const decoded = decodeURIComponent(query.replace(/\+/g, ' '))
+      if (decoded === query) return true
+      query = decoded
+    }
+  } catch {
+    return false
+  }
+  return false
+}
 
 function safeNoteUrl(note: Detail) {
   try {
@@ -113,6 +148,10 @@ function readFailure(code: string) {
       return 'This BrainBro server does not yet support collection browsing.'
     case 'recall_blocked':
       return 'Recall is blocked. Ask the agent administrator to reconcile memory.'
+    case 'timeout':
+    case 'connection_failed':
+    case 'server_error':
+      return describeError(code, 'Could not load the notebook.')
     default:
       return failure(code)
   }
@@ -120,6 +159,10 @@ function readFailure(code: string) {
 
 function failure(code: string) {
   switch (code) {
+    case 'timeout':
+    case 'connection_failed':
+    case 'server_error':
+      return `${describeError(code, 'The request failed.')} Check BrainBro for changes before retrying.`
     case 'version_conflict':
     case 'tool_refused':
       return 'BrainBro refused the action. Reload the note or collection and check for changes before trying again.'
@@ -134,14 +177,21 @@ function failure(code: string) {
     case 'collection_mismatch':
       return 'The collection is no longer accessible. Reload collections.'
     default:
-      return 'Could not verify the request. Check BrainBro before retrying.'
+      return describeError(
+        code,
+        'Could not verify the request. Check BrainBro before retrying.',
+      )
   }
 }
 
 function importFailure(code: string) {
   switch (code) {
     case 'invalid_arguments':
-      return 'Use a public HTTP(S) file URL without credentials or a fragment.'
+      return 'Use a public HTTP(S) file URL without credentials, signed parameters or a fragment.'
+    case 'timeout':
+      return 'File import timed out. Check BrainBro before retrying. For slow downloads, increase the file import timeout.'
+    case 'permission_denied':
+      return 'File import requires BrainBro 1.4+ and Capture permission. Reload collections.'
     case 'tool_refused':
       return 'BrainBro could not import the file. Check the direct link, file size and available storage.'
     default:
@@ -446,7 +496,13 @@ export function CollectionBrowser({
 
   function importFile() {
     const url = editor?.fileUrl.trim()
-    if (url) void mutate('import_file', { url })
+    if (!url) return
+    if (!publicFileUrl(url)) {
+      setNotice('')
+      setError(importFailure('invalid_arguments'))
+      return
+    }
+    void mutate('import_file', { url })
   }
 
   async function open() {

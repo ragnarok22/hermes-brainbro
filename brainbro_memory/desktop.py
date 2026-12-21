@@ -5,7 +5,7 @@ from uuid import UUID
 
 from hermes_constants import profile_name_for_home
 
-from .client import BrainBroClient, BrainBroError, ErrorCode
+from .client import BrainBroClient, BrainBroError, error_message
 from .management import NotebookError, NotebookManager, checked_id
 from .profile import ProfileError, active_profile_home, profile_settings, resolve_profile_settings
 from .store import MemoryStore
@@ -30,7 +30,7 @@ def _profile_store(profile: object, *, primary: bool) -> tuple[Path, MemoryStore
     try:
         settings = resolve_profile_settings(home)
     except BrainBroError as error:
-        raise DesktopError(error.code.value, "Could not discover the default collection.") from None
+        raise DesktopError(error.code.value, error_message(error.code)) from None
     except ValueError:
         raise DesktopError("configuration", "Configure BrainBro in this profile's .env.") from None
     return home, MemoryStore(BrainBroClient(settings), home, primary=primary)
@@ -67,27 +67,7 @@ def search_rpc(params: dict, *, session_id: str | None = None) -> dict:
     except DesktopError as error:
         return _failed(error)
     except BrainBroError as error:
-        return _search_failure(error)
-
-
-def _search_failure(error):
-    match error.code:
-        case ErrorCode.RECALL_BLOCKED | ErrorCode.RECONCILIATION_REQUIRED:
-            return _failed(
-                DesktopError("recall_blocked", "Memory requires administrator reconciliation.")
-            )
-        case (
-            ErrorCode.UNSCOPED_CREDENTIAL
-            | ErrorCode.COLLECTION_MISMATCH
-            | ErrorCode.UNSUPPORTED_FEATURE
-        ):
-            return _failed(DesktopError(error.code.value, "Check BrainBro collection access."))
-        case _:
-            return _failed(
-                DesktopError(
-                    "search_failed", "BrainBro search failed. Check the connection and token."
-                )
-            )
+        return _failed(DesktopError(error.code.value, error_message(error.code)))
 
 
 def status_rpc(params: dict, *, session_id: str | None = None) -> dict:
@@ -128,14 +108,18 @@ def retry_sync_rpc(params: dict, *, session_id: str | None = None) -> dict:
             return _local_state_unavailable()
         if diagnostics["pending"] == 0:
             return {"success": True, "applied": False, "sync": diagnostics}
+        if diagnostics["migration_required"] or diagnostics["pending_head"]["blocked_reason"]:
+            _assert_current(home, store)
+            return {"success": True, "applied": False, "sync": diagnostics}
 
         status = store.status()
         if not status["connected"]:
-            return _failed(
-                DesktopError(
-                    "connection_unverified", "BrainBro could not verify collection access."
-                )
-            )
+            return {
+                "success": False,
+                "code": "connection_unverified",
+                "error_code": status["error_code"],
+                "error": status["error"],
+            }
         if status["server_writable"] is not True:
             return _failed(DesktopError("read_only_token", "The collection token is read only."))
         _assert_current(home, store)
@@ -196,11 +180,7 @@ def _read_rpc(params, operation):
     except (DesktopError, NotebookError) as error:
         return {"success": False, "code": error.code, "error": str(error)}
     except BrainBroError as error:
-        return _failed(
-            DesktopError(
-                error.code.value, "BrainBro read failed; check saved settings and backend support."
-            )
-        )
+        return _failed(DesktopError(error.code.value, error_message(error.code)))
 
 
 def list_rpc(params: dict, *, session_id: str | None = None) -> dict:
@@ -227,7 +207,7 @@ def collections_rpc(params: dict, *, session_id: str | None = None) -> dict:
     except DesktopError as error:
         return _failed(error)
     except BrainBroError as error:
-        return _failed(DesktopError(error.code.value, "Could not load authorized collections."))
+        return _failed(DesktopError(error.code.value, error_message(error.code)))
 
 
 def manage_rpc(params: dict, *, session_id: str | None = None) -> dict:
@@ -243,6 +223,8 @@ def manage_rpc(params: dict, *, session_id: str | None = None) -> dict:
     except BrainBroError as error:
         # Never forward upstream text (it can contain private note/collection data).
         # Mutations are never automatically retried.
-        return _failed(
-            DesktopError(error.code.value, "Action not verified. Refresh before retrying.")
-        )
+        importing = params.get("action") == "import_file"
+        message = error_message(error.code, importing=importing)
+        if not importing:
+            message += " Verify changes before retrying."
+        return _failed(DesktopError(error.code.value, message))

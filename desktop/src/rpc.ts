@@ -18,7 +18,8 @@ export async function requestAgent<T>(
     registered,
     `plugin.brainbro.desktop.${method}`,
     { ...params, profile: registered.targetProfile },
-    90000,
+    // Import may wait up to 60s for the download after the standard MCP checks.
+    method === 'manage' && params.action === 'import_file' ? 150000 : 90000,
     { spawnPriority: 'foreground' },
   )
 }

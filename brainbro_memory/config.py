@@ -18,6 +18,7 @@ class Settings:
     limit: int = 5
     mode: str = "recall-only"
     min_score: float = 0.5
+    import_timeout: float = 30.0
 
     @classmethod
     def from_reader(cls, read):
@@ -56,6 +57,12 @@ class Settings:
                 "Timeout must be 0.25–15 seconds; recall limit must be a whole number from 1 to 10."
             ) from None
         try:
+            import_timeout = float(read("BRAINBRO_IMPORT_TIMEOUT") or "30")
+            if not 1 <= import_timeout <= 60:
+                raise ValueError
+        except ValueError:
+            raise SettingsError("File import timeout must be 1–60 seconds.") from None
+        try:
             min_score = float(read("BRAINBRO_MIN_SCORE") or "0.5")
             if not 0 <= min_score <= 1:
                 raise ValueError
@@ -68,7 +75,7 @@ class Settings:
             collection_id = str(UUID(collection)) if collection else ""
         except ValueError:
             raise SettingsError("Invalid BrainBro collection UUID.") from None
-        return cls(url, token, collection_id, timeout, limit, mode, min_score)
+        return cls(url, token, collection_id, timeout, limit, mode, min_score, import_timeout)
 
 
 def schema():
@@ -100,9 +107,15 @@ def schema():
         },
         {
             "key": "timeout",
-            "description": "Per-request timeout in seconds (0.25–15)",
+            "description": "Request timeout in seconds, except file imports (0.25–15)",
             "env_var": "BRAINBRO_TIMEOUT",
             "default": "3",
+        },
+        {
+            "key": "import_timeout",
+            "description": "File import timeout in seconds (1–60)",
+            "env_var": "BRAINBRO_IMPORT_TIMEOUT",
+            "default": "30",
         },
         {
             "key": "min_score",

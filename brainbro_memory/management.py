@@ -2,7 +2,7 @@
 
 import re
 from ipaddress import ip_address
-from urllib.parse import urlsplit
+from urllib.parse import unquote_plus, urlsplit
 
 from .client import BrainBroError
 from .official import invalid, rows, uuid
@@ -46,6 +46,32 @@ def _public_host(host):
     return address.is_global and not address.is_multicast
 
 
+# Keep Desktop's preflight in sync. Normalize parameter names before matching.
+_PRIVATE_PARAM = re.compile(
+    r"^(?:xamz|xgoog)|^(?:key|code|pass|sas)$|"
+    r"(?:token|apikey|accesskey|authkey|secretkey|keyid|keypairid|googleaccessid|"
+    r"secret|password|passwd|pwd|authorization|auth|credential|signature|sig|jwt|"
+    r"session|sessionid|policy|expires|hmac|bearer)$"
+)
+
+
+def _sensitive_query(query):
+    # BrainBro retains source_url. Check encoded names, common cloud signing
+    # schemes and embedded links without resolving the host or logging the URL.
+    for _ in range(3):
+        if re.search(r"://[^/?#]*@", query):
+            return True
+        for field in re.split(r"[?&;]", query):
+            key = re.sub(r"[^a-z0-9]", "", field.partition("=")[0].lower())
+            if _PRIVATE_PARAM.search(key):
+                return True
+        decoded = unquote_plus(query, errors="strict")
+        if decoded == query:
+            return False
+        query = decoded
+    return True
+
+
 def file_url(value):
     url = text(value, 2048, trim=True)
     try:
@@ -57,6 +83,7 @@ def file_url(value):
             or not _public_host(host)
             or parsed.username is not None
             or parsed.port == 0
+            or _sensitive_query(parsed.query)
             or "#" in url
             or "\\" in url
             or not url.isprintable()
@@ -65,7 +92,8 @@ def file_url(value):
             raise ValueError
     except ValueError:
         raise NotebookError(
-            "invalid_arguments", "Use a public HTTP(S) file URL without credentials or a fragment."
+            "invalid_arguments",
+            "Use a public HTTP(S) file URL without credentials, signed parameters or a fragment.",
         ) from None
     return url
 
@@ -177,8 +205,6 @@ class NotebookManager:
                 return self._collection_arguments(params, scope)
             case "create_note":
                 return self._capture_arguments(params, scope)
-            case "import_file":
-                return {"url": file_url(params.get("url"))}
             case "edit_note":
                 return self._edit_arguments(params, scope)
             case "organize_note":
@@ -255,6 +281,8 @@ class NotebookManager:
             raise NotebookError("invalid_arguments", "Unknown notebook action.")
         if not self.store.writable:
             raise NotebookError("recall_only", "This profile is set to recall only.")
+        # Reject private links before discovering tools or collections.
+        url = file_url(params.get("url")) if action == "import_file" else None
         catalog = self.catalog()
         if not catalog["capabilities"][action]:
             if action == "import_file":
@@ -264,7 +292,7 @@ class NotebookManager:
                 )
             raise NotebookError("permission_denied", "BrainBro does not allow this action.")
         scope = {collection["id"] for collection in catalog["collections"]}
-        arguments = self._arguments(action, params, scope)
+        arguments = {"url": url} if url else self._arguments(action, params, scope)
 
         # Do not send a mutation after profile settings or local recall state changed.
         self.store.outbox.ensure_recall()

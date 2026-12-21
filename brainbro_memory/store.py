@@ -4,7 +4,7 @@ import logging
 import time
 from urllib.parse import urlsplit, urlunsplit
 
-from .client import BrainBroError, ErrorCode
+from .client import BrainBroError, ErrorCode, error_message
 from .official import WRITE, OfficialAPI, conflict, invalid, rows, uuid
 from .outbox import Outbox, fact_key, fingerprint, reconciliation
 
@@ -12,17 +12,12 @@ logger = logging.getLogger(__name__)
 MAX_MEMORY_CHARS = 4000
 MAX_RECALL_CHARS = 6000
 
-STATUS_ERRORS = {
-    ErrorCode.CONNECTION_FAILED: "Could not connect to BrainBro.",
-    ErrorCode.AUTHENTICATION_REJECTED: "BrainBro rejected the credential.",
-    ErrorCode.ACCESS_DENIED: "The BrainBro endpoint denied access.",
-    ErrorCode.SERVER_ERROR: "BrainBro returned a server error.",
-    ErrorCode.INVALID_RESPONSE: "BrainBro returned an unsupported status response.",
-    ErrorCode.TOOL_REFUSED: "BrainBro refused to verify access to the configured collection.",
-    ErrorCode.COLLECTION_MISMATCH: "The configured collection is not accessible.",
-    ErrorCode.UNSCOPED_CREDENTIAL: "Limit the BrainBro connection to the intended collections.",
-    ErrorCode.UNSUPPORTED_FEATURE: "Update BrainBro to a release with the official scoped MCP tools.",
-    ErrorCode.RECONCILIATION_REQUIRED: "Local memory requires administrator reconciliation.",
+SYNC_BLOCKS = {
+    "credential_changed": "The token changed after a write attempt. Verify the original outcome before reconciliation.",
+    "clock_changed": "The clock moved backwards. Check the host clock and verify the write in BrainBro.",
+    "capture_expired": "The 23-hour retry window ended. Check BrainBro for the note before reconciling.",
+    "legacy_protocol": "Reconcile the previous plugin’s pending writes offline before syncing.",
+    "user_profile": "USER.md stays local. Reconcile this old user-profile write offline.",
 }
 
 
@@ -62,19 +57,32 @@ class MemoryStore:
     def sync_status(self) -> dict:
         """Read just the queue summary, including the current head's persisted error."""
         try:
-            pending, last_error = self.outbox.sync_status()
+            pending, head = self.outbox.sync_status()
+            last_error = head["last_error"] if head else None
             migration_required = self.outbox.migration_required()
             if migration_required:
                 last_error = ErrorCode.RECONCILIATION_REQUIRED.value
         except BrainBroError:
-            pending, last_error = None, ErrorCode.LOCAL_STATE_UNAVAILABLE.value
+            pending, head, last_error = None, None, ErrorCode.LOCAL_STATE_UNAVAILABLE.value
             migration_required = None
         if self._local_sync_failed:
             last_error = ErrorCode.LOCAL_STATE_UNAVAILABLE.value
+        blocked = "legacy_protocol" if migration_required else head and head["blocked_reason"]
+        guidance = SYNC_BLOCKS.get(blocked) if blocked else None
+        if not guidance and last_error:
+            guidance = error_message(last_error)
+        if not guidance and pending:
+            guidance = (
+                "Operations sync in order. Retry the first operation after checking the connection."
+                if self.writable
+                else "Sync is paused. Only a primary agent in read-write mode can replay pending writes."
+            )
         return {
             "mode": self.settings.mode,
             "writes_enabled": self.writable,
             "pending": pending,
+            "pending_head": head,
+            "sync_guidance": guidance,
             "local_queue_available": pending is not None,
             "last_sync_failed": last_error is not None,
             "last_sync_error": last_error,
@@ -95,6 +103,7 @@ class MemoryStore:
                 "connected": False,
                 "reachable": {
                     ErrorCode.CONNECTION_FAILED: False,
+                    ErrorCode.TIMEOUT: None,
                     ErrorCode.REQUEST_FAILED: None,
                 }.get(exc.code, True),
                 "authenticated": {
@@ -111,13 +120,11 @@ class MemoryStore:
                 "latency_ms": round((time.monotonic() - start) * 1000),
                 "error_code": exc.code.value,
                 "http_status": exc.http_status,
-                "error": STATUS_ERRORS.get(
-                    exc.code, "BrainBro could not verify scoped memory access."
-                ),
+                "error": error_message(exc.code),
             }
         writable = WRITE <= names
         features = ["browse", "detail", "stats"]
-        if self.writable and "import_file" in names:
+        if self.writable and not local["recall_blocked"] and "import_file" in names:
             features.append("import_file")
         return {
             **local,
@@ -129,6 +136,7 @@ class MemoryStore:
             "ready": (
                 local["local_queue_available"]
                 and not local["recall_blocked"]
+                and not (local["pending_head"] and local["pending_head"]["blocked_reason"])
                 and local["last_sync_error"] != ErrorCode.RECONCILIATION_REQUIRED.value
                 and (not self.writable or writable)
             ),
@@ -319,7 +327,6 @@ class MemoryStore:
         scope, writable = self.api.verify(for_write=True)
         if not writable:
             raise BrainBroError("BrainBro refused writes.", code=ErrorCode.TOOL_REFUSED)
-        credential = fingerprint("credential\n" + self.settings.token)
         previous_attempt = self.outbox.attempted(operation)
         plan = previous_attempt or self._make_plan(payload, scope)
         kind = plan["kind"]
@@ -329,7 +336,7 @@ class MemoryStore:
             return {"applied": True}
         # The stable operation UUID is the official capture idempotency key.
         # All mutating intents are committed before making the remote call.
-        plan = self.outbox.begin_attempt(operation, credential, plan)
+        plan = self.outbox.begin_attempt(operation, plan)
         if kind == "capture":
             item = self.client.call(
                 "capture",
@@ -395,7 +402,9 @@ class MemoryStore:
             applied = self.outbox.replay_one(self._send)
         except BrainBroError as exc:
             self._local_sync_failed = exc.code is ErrorCode.LOCAL_STATE_UNAVAILABLE
-            logger.warning("BrainBro sync deferred; pending operations preserved.")
+            logger.warning(
+                "BrainBro sync deferred (%s); pending operations preserved.", exc.code.value
+            )
             return False
         if applied:
             self._local_sync_failed = False
@@ -424,7 +433,10 @@ class MemoryStore:
             hide = fact_key(target, previous)
             if explicit:
                 if previous == text or not self.outbox.mapped(hide):
-                    raise BrainBroError("An update requires an existing, different managed fact.")
+                    raise BrainBroError(
+                        "An update requires an existing, different managed fact.",
+                        code=ErrorCode.UNMANAGED_MEMORY,
+                    )
                 payload["require_existing"] = True
         if not self.writable and hide is None:
             return {"queued": False, "synced": False}
@@ -434,11 +446,20 @@ class MemoryStore:
         if explicit:
             self.replay()
         pending = self.writable and self.outbox.has(operation)
-        return {
+        result = {
             "queued": pending,
             "synced": self.writable and not pending,
             "locally_suppressed": hide is not None,
         }
+        if explicit and pending:
+            sync = self.sync_status()
+            result.update(
+                operation_id=operation,
+                pending=sync["pending"],
+                last_sync_error=sync["last_sync_error"],
+                sync_guidance=sync["sync_guidance"],
+            )
+        return result
 
     def remember(self, target, text, *, explicit=False):
         return self._queue("add", target, text, explicit=explicit)

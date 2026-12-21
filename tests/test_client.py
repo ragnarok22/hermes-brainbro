@@ -1,7 +1,10 @@
 import io
 import json
+import tomllib
 import unittest
+from dataclasses import replace
 from http.client import HTTPMessage, IncompleteRead
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 
 import pytest
@@ -19,10 +22,12 @@ class Response(io.BytesIO):
 class FakeOpener:
     def __init__(self):
         self.messages = []
+        self.timeouts = []
         self.error = False
         self.text_only = False
 
     def open(self, request, timeout):
+        self.timeouts.append(timeout)
         message = json.loads(request.data)
         self.messages.append(message)
         assert request.get_header("Authorization") == "Bearer test"
@@ -58,6 +63,9 @@ class ClientTests(unittest.TestCase):
             [message["method"] for message in self.opener.messages],
             ["initialize", "notifications/initialized", "tools/call", "tools/call"],
         )
+        project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+        version = tomllib.loads(project.read_text())["project"]["version"]
+        self.assertEqual(self.opener.messages[0]["params"]["clientInfo"]["version"], version)
 
     def test_tool_discovery(self):
         self.assertEqual(self.client.tools(), {"search_items", "get_items"})
@@ -82,6 +90,14 @@ SETTINGS = Settings(
 )
 
 
+def test_only_file_import_uses_the_longer_timeout():
+    opener = FakeOpener()
+    client = BrainBroClient(replace(SETTINGS, timeout=1.5, import_timeout=45), opener=opener)
+    client.call("import_file", {"url": "https://example.org/guide.pdf"})
+    client.call("search_items", {"query": "guide"})
+    assert opener.timeouts == [1.5, 1.5, 45, 1.5]
+
+
 @pytest.mark.parametrize(
     ("response", "message", "code"),
     [
@@ -100,6 +116,18 @@ SETTINGS = Settings(
             "HTTP error",
             ErrorCode.SERVER_ERROR,
         ),
+        (
+            HTTPError(SETTINGS.url, 429, "private", HTTPMessage(), None),
+            "HTTP error",
+            ErrorCode.RATE_LIMITED,
+        ),
+        (
+            HTTPError(SETTINGS.url, 504, "private", HTTPMessage(), None),
+            "HTTP error",
+            ErrorCode.TIMEOUT,
+        ),
+        (TimeoutError("private"), "timed out", ErrorCode.TIMEOUT),
+        (URLError(TimeoutError("private")), "timed out", ErrorCode.TIMEOUT),
         (URLError("private"), "connection failed", ErrorCode.CONNECTION_FAILED),
         (IncompleteRead(b"private"), "connection failed", ErrorCode.CONNECTION_FAILED),
         (io.BytesIO(b"private"), "Invalid BrainBro JSON", ErrorCode.INVALID_RESPONSE),

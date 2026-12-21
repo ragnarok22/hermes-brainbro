@@ -7,6 +7,13 @@
   compatible for memory and notebook operations.
 - Verify file imports and attachment retention against the pinned BrainBro
   1.4.0 backend with PostgreSQL.
+- Give file imports a separate 30-second timeout, reject common signed links
+  and expose the import tool only when the server and profile support it.
+- Report the installed plugin version during MCP initialization.
+- Show the first pending change, attempt history, retry window and reasons
+  for blocked sync in the agent and Desktop. Preserve existing queues.
+  Distinguish timeouts, rate limits and access errors without exposing server text.
+- Update Ruff, ty, PyYAML, Biome, TypeScript, jsdom and Desktop test dependencies.
 
 ## [0.2.0] — 2026-12-10
 

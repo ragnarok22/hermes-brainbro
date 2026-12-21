@@ -1,4 +1,5 @@
 import type { ProfileRoute } from '@hermes/plugin-sdk'
+import { describeError } from './errors'
 import { AgentRouteChanged, requestAgent } from './rpc'
 
 export type Note = { id: string; title: string; body: string }
@@ -60,8 +61,10 @@ function brainBroError(
       return {
         type: 'error',
         title: 'BrainBro couldn’t search this collection',
-        description:
+        description: describeError(
+          response.code,
           'Check the BrainBro connection and token in this agent’s Memory settings, then try again.',
+        ),
       }
   }
 }

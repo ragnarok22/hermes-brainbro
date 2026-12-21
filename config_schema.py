@@ -54,7 +54,15 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             label="Request timeout",
             kind=KIND_NUMBER,
             default="3",
-            description="Seconds per request (0.25–15).",
+            description="Seconds per request, except file imports (0.25–15).",
+            group="Behavior",
+        ),
+        ProviderField(
+            key="import_timeout",
+            label="File import timeout",
+            kind=KIND_NUMBER,
+            default="30",
+            description="Seconds to wait while BrainBro downloads a file (1–60).",
             group="Behavior",
         ),
         ProviderField(

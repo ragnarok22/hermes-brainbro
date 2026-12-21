@@ -96,7 +96,8 @@ memory:
 | --- | --- | --- |
 | `BRAINBRO_MODE` | `recall-only` | Allows recall only or enables remote writes with `read-write`. |
 | `BRAINBRO_DEFAULT_COLLECTION_ID` | Discovered on first connection | UUID of the collection for automatic writes. |
-| `BRAINBRO_TIMEOUT` | `3` | Request timeout in seconds (`0.25`–`15`). |
+| `BRAINBRO_TIMEOUT` | `3` | Timeout in seconds for ordinary MCP requests, including permission checks (`0.25`–`15`). |
+| `BRAINBRO_IMPORT_TIMEOUT` | `30` | Timeout in seconds for the `import_file` request (`1`–`60`). |
 | `BRAINBRO_RECALL_LIMIT` | `5` | Maximum notes per automatic recall (`1`–`10`). |
 | `BRAINBRO_MIN_SCORE` | `0.5` | Minimum relevance score for automatic recall (`0`–`1`). |
 
@@ -148,24 +149,32 @@ from BrainBro; recall-only mode does not change the token's server-side permissi
 | `brainbro_forget` | Archive a managed note if its content and sharing still permit it. |
 | `brainbro_import_file` | Ask BrainBro to download a file from a public URL and return its attachment Markdown. |
 
-The last four tools are available to primary agents in `read-write` mode.
+The last four tools require a primary agent in `read-write` mode.
 A queued write is only confirmed once it syncs to BrainBro.
 
 ### Attach a file
 
-With BrainBro 1.4.0+ and Capture permission, `brainbro_status` lists
-`import_file` in `features`. Ask Hermes to import a public file and save it
+Hermes offers `brainbro_import_file` when the scoped server advertises it
+(BrainBro 1.4.0+ with Capture permission). If permissions change or the server
+was offline, run `brainbro_status` to refresh `features`. Start a new conversation
+if Hermes still shows the previous tool list.
+
+Ask Hermes to import a public file and save it
 with a fact. For example: “Import the PDF at `https://example.org/guide.pdf`
 and remember it as the project setup guide.”
 
 BrainBro downloads the file and stores its source URL. Use a direct HTTP(S)
-link without credentials, signed parameters or other secrets. Hermes sends
-the URL to BrainBro and never downloads the file itself.
+link without credentials, signed parameters or other secrets. The plugin
+rejects common token and signature parameters, including encoded names.
+Check the entire URL for private data before sending it to Hermes.
 
 Importing alone leaves the file unattached. Include the returned `markdown`
 unchanged in one `brainbro_remember` or `brainbro_update` call, or save the
 draft in Desktop. BrainBro removes unused files after seven days. Imports
-are never queued or automatically retried. On 1.3.0, memory and notebook
+are never queued or automatically retried. A timeout can leave the download
+running on the server. Check BrainBro before retrying. For slow downloads,
+adjust **File import timeout** in the profile's Memory settings.
+On 1.3.0, memory and notebook
 operations remain available without file import.
 
 ## Hermes Desktop
@@ -183,7 +192,7 @@ operations remain available without file import.
 | Browse the notebook | Open **Collections** and choose **Load collections** to select a collection. Use **Browse collection** or **Load statistics** to inspect it. |
 | Edit the notebook | In **Collections**, an agent in `read-write` mode with the required permissions can create subcollections and notes, edit Markdown, add notes to collections, or archive notes. |
 | Attach a file | In a new or existing note, expand **Attach a file from a URL**, enter the public link and choose **Import file**. Review the Markdown and choose **Save note**. |
-| Check the connection or queue | Open **Connection & sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** reads local state; **Inspect pending operations** shows operation metadata only. |
+| Check the connection or queue | Open **Connection & sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** shows the first pending change. **Inspect pending operations** lists IDs, age, sync attempts and any retry restrictions. |
 | Retry a pending write | In read-write mode with a writable token, use **Retry sync** to confirm and attempt one queued operation. |
 
 Search runs through the selected agent, local or remote. Results and drafts
@@ -236,6 +245,15 @@ the scope is empty, the plugin blocks access rather than picking a replacement.
   a durable queue under the profile's `brainbro-memory/` directory. After each
   completed primary turn in read-write mode, up to five operations replay in
   order and stop on the first failure. The queue and first error survive restarts.
+- Check `pending_head` and `sync_guidance` in `brainbro_status` before retrying.
+  `pending_head` identifies the first operation, which can differ from the
+  `operation_id` returned for a later queued write. `attempt_count` includes
+  sync attempts that failed during preflight. Older entries may lack timing
+  data and count only attempts since the upgrade. No note text is included.
+- If `blocked_reason` is set, resolve the cause before retrying. For example,
+  `credential_changed` means the original write used another token, and
+  `capture_expired` means the safe retry window has ended. Compare the remote
+  note with the pending change before using the offline recovery procedure.
 - An uncertain capture reuses its operation UUID and stops retrying after
   23 hours, a backward clock, or a credential change. Updates require the
   original fact to have synced and use the note's version. They preserve
@@ -267,7 +285,8 @@ processes for the profile before clearing the guard.
 From the installed plugin directory (or with the wheel installed), use the
 Hermes Python interpreter. The first command inspects the state; the second
 clears the guard after manual reconciliation and only when the queue is empty.
-No token is required.
+Offline inspection includes the first pending operation when present. It uses
+no token, so only the running agent can check for a changed credential.
 
 ```bash
 python -m brainbro_memory.recovery --home PROFILE_HOME --endpoint MCP_URL \

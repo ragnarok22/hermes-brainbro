@@ -13,6 +13,8 @@ from uuid import UUID, uuid4
 
 from .client import BrainBroError, ErrorCode
 
+CAPTURE_WINDOW = 23 * 3600
+
 
 def fingerprint(title):
     return hashlib.sha256(title.encode("utf-8")).hexdigest()
@@ -31,6 +33,17 @@ def reconciliation():
         "Memory operation requires administrator reconciliation.",
         code=ErrorCode.RECONCILIATION_REQUIRED,
     )
+
+
+def _retry_block(old_credential, credential, age, kind):
+    # The offline inspection command has no token to compare.
+    if credential is not None and old_credential != credential:
+        return "credential_changed"
+    if age < 0:
+        return "clock_changed"
+    if kind == "capture" and age >= CAPTURE_WINDOW:
+        return "capture_expired"
+    return None
 
 
 def open_private(path, *, create=True, exclusive=False):
@@ -81,6 +94,9 @@ class Outbox:
                 code=ErrorCode.LOCAL_STATE_UNAVAILABLE,
             )
         scope = fingerprint(settings.url + "\n" + settings.collection_id)
+        # Offline recovery deliberately opens the queue without a credential.
+        token = getattr(settings, "token", None)
+        self._credential = fingerprint("credential\n" + token) if token else None
         self.path = directory / (scope + ".sqlite3")
         self.lock_path = directory / (scope + ".lock")
         self.guard_path = directory / (scope + ".guard")
@@ -95,8 +111,15 @@ class Outbox:
                 "operation TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, unhide TEXT, last_error TEXT)"
             )
             # Upgrade in the same write transaction so concurrent sessions cannot race the migration.
-            if "last_error" not in {column[1] for column in db.execute("PRAGMA table_info(queue)")}:
-                db.execute("ALTER TABLE queue ADD COLUMN last_error TEXT")
+            columns = {column[1] for column in db.execute("PRAGMA table_info(queue)")}
+            for name, definition in (
+                ("last_error", "TEXT"),
+                ("queued_at", "REAL"),
+                ("attempt_count", "INTEGER NOT NULL DEFAULT 0"),
+                ("last_attempt_at", "REAL"),
+            ):
+                if name not in columns:
+                    db.execute(f"ALTER TABLE queue ADD COLUMN {name} {definition}")
             db.execute(
                 "CREATE TABLE IF NOT EXISTS tombstone "
                 "(fingerprint TEXT PRIMARY KEY, generation INTEGER NOT NULL)"
@@ -293,8 +316,14 @@ class Outbox:
                     self._hide(db, item_key(item_id), generation)
             if remote:
                 db.execute(
-                    "INSERT INTO queue(seq, operation, payload, unhide) VALUES (?, ?, ?, ?)",
-                    (generation, operation, json.dumps(payload, ensure_ascii=False), unhide),
+                    "INSERT INTO queue(seq, operation, payload, unhide, queued_at) VALUES (?, ?, ?, ?, ?)",
+                    (
+                        generation,
+                        operation,
+                        json.dumps(payload, ensure_ascii=False),
+                        unhide,
+                        time.time(),
+                    ),
                 )
         return operation
 
@@ -363,11 +392,17 @@ class Outbox:
             age = now - started
             # BrainBro's 24-hour receipts are per connection. Retain bindings
             # even after success or expiry, so a stale UUID cannot start over.
-            if old_credential != credential or old_payload != payload or not 0 <= age < 23 * 3600:
+            if (
+                old_credential != credential
+                or old_payload != payload
+                or not 0 <= age < CAPTURE_WINDOW
+            ):
                 raise reconciliation()
 
-    def begin_attempt(self, operation, credential, plan):
+    def begin_attempt(self, operation, plan):
         """Commit intent before sending a mutating request; retain it across restarts."""
+        if self._credential is None:
+            raise reconciliation()
         with self.transaction() as db:
             existing = db.execute(
                 "SELECT credential, started, plan FROM attempt WHERE operation=?", (operation,)
@@ -376,16 +411,14 @@ class Outbox:
                 old_credential, started, saved = existing
                 stored = json.loads(saved)
                 age = time.time() - started
-                if old_credential != credential or age < 0:
-                    raise reconciliation()
                 # BrainBro's capture receipts last 24 hours per connection.
                 # Leave a one-hour margin for clock skew and request duration.
-                if stored["kind"] == "capture" and age >= 23 * 3600:
+                if _retry_block(old_credential, self._credential, age, stored["kind"]):
                     raise reconciliation()
                 return stored
             db.execute(
                 "INSERT INTO attempt VALUES (?, ?, ?, ?)",
-                (operation, credential, time.time(), json.dumps(plan)),
+                (operation, self._credential, time.time(), json.dumps(plan)),
             )
             return plan
 
@@ -471,50 +504,79 @@ class Outbox:
         finally:
             os.close(descriptor)
 
-    def queue_summary(self, *, offset=0, limit=20):
-        """Metadata only; never return queued memory text."""
-        with self.transaction() as db:
-            rows = db.execute(
-                "SELECT seq, operation, payload, last_error FROM queue "
-                "ORDER BY seq LIMIT ? OFFSET ?",
-                (limit + 1, offset),
-            ).fetchall()
-            entries = []
-            for seq, operation, payload, error in rows[:limit]:
-                try:
-                    value = json.loads(payload)
-                    action, target = value["action"], value["target"]
-                    if action not in ("add", "replace", "remove") or target not in (
-                        "user",
-                        "memory",
-                    ):
-                        raise ValueError
-                except (ValueError, TypeError, KeyError):
-                    raise BrainBroError(
-                        "Invalid local queue record.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
-                    ) from None
+    def _entries(self, db, offset, limit):
+        # Project metadata only. Never return payloads, mutation plans or fingerprints.
+        rows = db.cursor()
+        rows.row_factory = sqlite3.Row
+        rows.execute(
+            "SELECT q.seq, q.operation, json_extract(q.payload, '$.action') AS action, "
+            "json_extract(q.payload, '$.target') AS target, json_extract(q.payload, '$.protocol') AS protocol, "
+            "q.last_error, q.queued_at, q.attempt_count, q.last_attempt_at, "
+            "a.credential, a.started, json_extract(a.plan, '$.kind') AS kind "
+            "FROM queue q LEFT JOIN attempt a USING(operation) ORDER BY q.seq LIMIT ? OFFSET ?",
+            (limit, offset),
+        )
+        now = time.time()
+        entries = []
+        for row in rows:
+            action, target = row["action"], row["target"]
+            queued, last = row["queued_at"], row["last_attempt_at"]
+            count, error = row["attempt_count"], row["last_error"]
+            try:
+                if action not in ("add", "replace", "remove") or target not in ("user", "memory"):
+                    raise ValueError
+                if type(count) is not int or count < 0:
+                    raise ValueError
+                blocked = None
+                remaining = None
+                if row["protocol"] != 2:
+                    blocked = "legacy_protocol"
+                elif target == "user":
+                    blocked = "user_profile"
+                elif row["started"] is not None:
+                    age = now - row["started"]
+                    blocked = _retry_block(row["credential"], self._credential, age, row["kind"])
+                    if row["kind"] == "capture" and not blocked:
+                        remaining = int(CAPTURE_WINDOW - age)
                 entries.append(
                     {
-                        "sequence": seq,
-                        "operation_id": operation,
+                        "sequence": row["seq"],
+                        "operation_id": str(UUID(row["operation"])),
                         "action": action,
                         "target": target,
                         "last_error": error if error in ErrorCode._value2member_map_ else None,
+                        "age_seconds": max(0, int(now - queued)) if queued is not None else None,
+                        "attempt_count": count if queued is not None or count else None,
+                        "last_attempt_seconds_ago": max(0, int(now - last))
+                        if last is not None
+                        else None,
+                        "capture_retry_seconds": remaining,
+                        "blocked_reason": blocked,
                     }
                 )
+            except (ValueError, TypeError, AttributeError, OverflowError):
+                raise BrainBroError(
+                    "Invalid local queue record.", code=ErrorCode.LOCAL_STATE_UNAVAILABLE
+                ) from None
+        return entries
+
+    def queue_summary(self, *, offset=0, limit=20):
+        with self.transaction() as db:
+            entries = self._entries(db, offset, limit + 1)
             return {
-                "items": entries,
-                "next_offset": offset + limit if len(rows) > limit else None,
+                "items": entries[:limit],
+                "next_offset": offset + limit if len(entries) > limit else None,
             }
 
     def pending(self):
-        return self.sync_status()[0]
-
-    def sync_status(self) -> tuple[int, str | None]:
         with self.transaction() as db:
-            return db.execute(
-                "SELECT COUNT(*), (SELECT last_error FROM queue ORDER BY seq LIMIT 1) FROM queue"
-            ).fetchone()
+            return db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
+
+    def sync_status(self):
+        with self.transaction() as db:
+            pending = db.execute("SELECT COUNT(*) FROM queue").fetchone()[0]
+            head = self._entries(db, 0, 1)
+            return pending, head[0] if head else None
 
     def has(self, operation):
         with self.transaction() as db:
@@ -537,12 +599,20 @@ class Outbox:
                 row = db.execute(
                     "SELECT seq, operation, payload, unhide FROM queue ORDER BY seq LIMIT 1"
                 ).fetchone()
+                if row is not None:
+                    db.execute(
+                        "UPDATE queue SET attempt_count=attempt_count+1, last_attempt_at=? WHERE seq=?",
+                        (time.time(), row[0]),
+                    )
             if row is None:
                 return False
             seq, operation, payload, unhide = row
             try:
-                value = json.loads(payload)
-                if value.get("protocol") != 2:
+                try:
+                    value = json.loads(payload)
+                except (ValueError, TypeError):
+                    raise reconciliation() from None
+                if not isinstance(value, dict) or value.get("protocol") != 2:
                     raise reconciliation()
                 result = send(operation, value)
                 if result.get("applied") is not True:

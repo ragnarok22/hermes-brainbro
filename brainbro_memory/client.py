@@ -2,8 +2,12 @@
 
 import json
 import threading
+import tomllib
 from enum import StrEnum
+from functools import cache
 from http.client import HTTPException
+from importlib.metadata import PackageNotFoundError, version
+from pathlib import Path
 from urllib.error import HTTPError, URLError
 from urllib.request import HTTPRedirectHandler, ProxyHandler, Request, build_opener
 from uuid import uuid4
@@ -15,9 +19,23 @@ PROTOCOL_VERSION = "2025-11-25"
 SUPPORTED_VERSIONS = {"2025-11-25", "2025-06-18", "2025-03-26"}
 
 
+@cache
+def client_version():
+    # A Hermes Git install can coexist with a different wheel in the host interpreter.
+    project = Path(__file__).resolve().parents[1] / "pyproject.toml"
+    if project.is_file() and project.with_name("plugin.yaml").is_file():
+        return tomllib.loads(project.read_text(encoding="utf-8"))["project"]["version"]
+    try:
+        return version("hermes-brainbro")
+    except PackageNotFoundError:
+        return "unknown"
+
+
 class ErrorCode(StrEnum):
     REQUEST_FAILED = "request_failed"
     CONNECTION_FAILED = "connection_failed"
+    TIMEOUT = "timeout"
+    RATE_LIMITED = "rate_limited"
     AUTHENTICATION_REJECTED = "authentication_rejected"
     ACCESS_DENIED = "access_denied"
     SERVER_ERROR = "server_error"
@@ -31,6 +49,40 @@ class ErrorCode(StrEnum):
     UNSUPPORTED_FEATURE = "unsupported_feature"
     UNSCOPED_CREDENTIAL = "unscoped_credential"
     RECONCILIATION_REQUIRED = "reconciliation_required"
+    UNMANAGED_MEMORY = "unmanaged_memory"
+
+
+# Only these local messages may leave the backend. MCP errors can include private data.
+ERROR_MESSAGES = {
+    ErrorCode.REQUEST_FAILED: "BrainBro request failed. Run brainbro_status before retrying.",
+    ErrorCode.CONNECTION_FAILED: "Cannot reach BrainBro. Check the MCP endpoint, TLS and network.",
+    ErrorCode.TIMEOUT: "BrainBro timed out. Check the connection and request timeout.",
+    ErrorCode.RATE_LIMITED: "BrainBro is rate limiting requests. Wait before retrying.",
+    ErrorCode.AUTHENTICATION_REJECTED: "BrainBro rejected the token. Check this profile’s saved token.",
+    ErrorCode.ACCESS_DENIED: "Access denied. Check the token’s collection access and permissions.",
+    ErrorCode.SERVER_ERROR: "BrainBro reported a server error. Check server health before retrying.",
+    ErrorCode.HTTP_ERROR: "Check the MCP endpoint path and reverse proxy configuration.",
+    ErrorCode.RPC_ERROR: "BrainBro rejected the MCP request. Check server compatibility.",
+    ErrorCode.INVALID_RESPONSE: "Unexpected BrainBro response. Verify the server and any pending write.",
+    ErrorCode.TOOL_REFUSED: "BrainBro refused the operation. Check permissions and the current note.",
+    ErrorCode.COLLECTION_MISMATCH: "Restore access to the saved default collection before syncing.",
+    ErrorCode.LOCAL_STATE_UNAVAILABLE: "Check disk space and private permissions on brainbro-memory/. Preserve the queue.",
+    ErrorCode.RECALL_BLOCKED: "Recall is blocked. Check pending changes and reconcile local memory.",
+    ErrorCode.UNSCOPED_CREDENTIAL: "Use a token restricted to the intended BrainBro collections.",
+    ErrorCode.UNSUPPORTED_FEATURE: "Check the BrainBro version and the token’s MCP permissions.",
+    ErrorCode.RECONCILIATION_REQUIRED: "Compare the queued operation with BrainBro before retrying. Preserve the queue.",
+    ErrorCode.UNMANAGED_MEMORY: "Supply the exact previous synced fact and different replacement text. Check pending writes first.",
+}
+
+
+def error_message(code, *, importing=False):
+    if importing and code == ErrorCode.TIMEOUT:
+        return "File import timed out. Check BrainBro before retrying. For slow downloads, increase the file import timeout."
+    if importing and code == ErrorCode.TOOL_REFUSED:
+        return "BrainBro refused the file. Check the public link, file size and available storage."
+    if importing and code in (ErrorCode.CONNECTION_FAILED, ErrorCode.SERVER_ERROR):
+        return f"{ERROR_MESSAGES[code]} Check whether the file was imported before retrying."
+    return ERROR_MESSAGES.get(code, ERROR_MESSAGES[ErrorCode.REQUEST_FAILED])
 
 
 class BrainBroError(RuntimeError):
@@ -61,7 +113,7 @@ class BrainBroClient:
         self._version = None
         self._init_lock = threading.Lock()
 
-    def _post(self, message, *, notification=False):
+    def _post(self, message, *, notification=False, timeout=None):
         headers = {
             "Authorization": f"Bearer {self.settings.token}",
             "Content-Type": "application/json",
@@ -76,7 +128,7 @@ class BrainBroClient:
             method="POST",
         )
         try:
-            with self._opener.open(request, timeout=self.settings.timeout) as response:
+            with self._opener.open(request, timeout=timeout or self.settings.timeout) as response:
                 if notification:
                     if response.status != 202:
                         raise BrainBroError(
@@ -88,11 +140,16 @@ class BrainBroClient:
             code = {
                 401: ErrorCode.AUTHENTICATION_REJECTED,
                 403: ErrorCode.ACCESS_DENIED,
+                408: ErrorCode.TIMEOUT,
+                429: ErrorCode.RATE_LIMITED,
+                504: ErrorCode.TIMEOUT,
             }.get(exc.code, ErrorCode.SERVER_ERROR if exc.code >= 500 else ErrorCode.HTTP_ERROR)
             raise BrainBroError(
                 f"BrainBro HTTP error ({exc.code}).", code=code, http_status=exc.code
             ) from None
-        except (URLError, OSError, HTTPException, ValueError):
+        except (URLError, OSError, HTTPException, ValueError) as exc:
+            if isinstance(getattr(exc, "reason", exc), TimeoutError):
+                raise BrainBroError("BrainBro request timed out.", code=ErrorCode.TIMEOUT) from None
             raise BrainBroError(
                 "BrainBro connection failed.", code=ErrorCode.CONNECTION_FAILED
             ) from None
@@ -129,9 +186,10 @@ class BrainBroClient:
             )
         return result
 
-    def _rpc(self, method, params):
+    def _rpc(self, method, params, *, timeout=None):
         return self._post(
-            {"jsonrpc": "2.0", "id": str(uuid4()), "method": method, "params": params}
+            {"jsonrpc": "2.0", "id": str(uuid4()), "method": method, "params": params},
+            timeout=timeout,
         )
 
     def initialize(self):
@@ -143,7 +201,7 @@ class BrainBroClient:
                 {
                     "protocolVersion": PROTOCOL_VERSION,
                     "capabilities": {},
-                    "clientInfo": {"name": "hermes-brainbro", "version": "0.1.0"},
+                    "clientInfo": {"name": "hermes-brainbro", "version": client_version()},
                 },
             )
             version = result.get("protocolVersion")
@@ -175,7 +233,11 @@ class BrainBroClient:
 
     def call(self, name, arguments):
         self.initialize()
-        result = self._rpc("tools/call", {"name": name, "arguments": arguments})
+        result = self._rpc(
+            "tools/call",
+            {"name": name, "arguments": arguments},
+            timeout=self.settings.import_timeout if name == "import_file" else None,
+        )
         is_error = result.get("isError", False)
         if is_error is True:
             raise BrainBroError(f"BrainBro rejected {name}.", code=ErrorCode.TOOL_REFUSED)

@@ -2,7 +2,7 @@ import json
 import sqlite3
 import threading
 import time
-from contextlib import contextmanager
+from contextlib import closing, contextmanager
 from dataclasses import replace
 from unittest.mock import patch
 from uuid import uuid4
@@ -164,10 +164,24 @@ def test_scope_and_bounded_query(pair):
 def test_capture_is_idempotent_and_readable(pair, tmp_path):
     client, store = pair
     client.lose = "capture"
-    assert store.remember("memory", "Uses uv", explicit=True)["queued"]
+    result = store.remember("memory", "Uses uv", explicit=True)
+    assert result["queued"] and result["pending"] == 1 and result["sync_guidance"]
     assert len(client.notes) == 1
     restored = MemoryStore(client, tmp_path, primary=True)
+    sync = restored.sync_status()
+    head = sync["pending_head"]
+    assert head["operation_id"] == result["operation_id"]
+    assert head["attempt_count"] == 1
+    assert 0 <= head["last_attempt_seconds_ago"] <= head["age_seconds"]
+    assert 0 < head["capture_retry_seconds"] <= 23 * 3600
+    assert head["blocked_reason"] is None
+    assert "Uses uv" not in json.dumps(sync)
+    assert fingerprint("credential\n" + client.settings.token) not in json.dumps(sync)
+    offline = recover(tmp_path, client.settings.url, COLLECTION)
+    assert offline["pending_head"]["operation_id"] == result["operation_id"]
+    assert offline["pending_head"]["blocked_reason"] is None
     assert restored.replay()
+    assert restored.sync_status()["pending_head"] is None
     item_id = restored.outbox.mapped(fact_key("memory", "Uses uv"))
     assert client.notes[item_id]["title"] == "Uses uv"
     assert client.notes[item_id]["body"] == "Uses uv"
@@ -190,6 +204,17 @@ def test_ambiguous_capture_needs_reconciliation(pair, tmp_path, change):
     if change == "rotation":
         client.settings = replace(client.settings, token="rotated")
     restored = MemoryStore(client, tmp_path, primary=True)
+    sync = restored.sync_status()
+    assert (
+        sync["pending_head"]["blocked_reason"]
+        == {
+            "expired": "capture_expired",
+            "clock": "clock_changed",
+            "rotation": "credential_changed",
+        }[change]
+    )
+    assert sync["pending_head"]["capture_retry_seconds"] is None
+    assert sync["sync_guidance"]
     assert not restored.replay()
     error_code(restored, ErrorCode.RECONCILIATION_REQUIRED)
     assert len([args for name, args in client.calls if name == "capture"]) == 1
@@ -524,7 +549,7 @@ def test_legacy_queue_preserved_not_replayed(pair, tmp_path):
     scope = fingerprint(client.settings.url + "\n" + COLLECTION)
     path = directory / (scope + ".sqlite3")
     operation = str(uuid4())
-    with sqlite3.connect(path) as db:
+    with closing(sqlite3.connect(path)) as db, db:
         db.execute(
             "CREATE TABLE queue (seq INTEGER PRIMARY KEY AUTOINCREMENT, "
             "operation TEXT UNIQUE NOT NULL, payload TEXT NOT NULL, unhide TEXT)"
@@ -534,6 +559,9 @@ def test_legacy_queue_preserved_not_replayed(pair, tmp_path):
     path.chmod(0o600)
     migrated = MemoryStore(client, home, primary=True)
     assert migrated.sync_status()["migration_required"]
+    head = migrated.sync_status()["pending_head"]
+    assert head["blocked_reason"] == "legacy_protocol" and head["age_seconds"] is None
+    assert head["attempt_count"] is None
     assert not migrated.replay()
     assert not client.calls
     with pytest.raises(BrainBroError):
@@ -658,6 +686,20 @@ def test_queue_metadata_and_pagination(pair):
     assert "private value" not in json.dumps(page)
     page = store.queue_page(offset=1, limit=1)
     assert page["items"][0]["target"] == "user" and page["next_offset"] is None
+    assert page["items"][0]["blocked_reason"] == "user_profile"
+
+
+def test_sync_status_redacts_unrecognized_local_data(pair):
+    _, store = pair
+    store.remember("memory", "private note")
+    with store.outbox.transaction() as db:
+        db.execute("UPDATE queue SET last_error='private details'")
+    assert "private" not in json.dumps(store.sync_status())
+    with store.outbox.transaction() as db:
+        db.execute("UPDATE queue SET operation='private details'")
+    status = store.sync_status()
+    assert status["last_sync_error"] == "local_state_unavailable"
+    assert status["pending_head"] is None and "private details" not in json.dumps(status)
 
 
 def test_lost_database_with_surviving_guard_blocks_recall(pair, tmp_path):

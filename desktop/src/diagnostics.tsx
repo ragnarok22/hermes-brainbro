@@ -5,6 +5,7 @@ import {
   type ProfileRoute,
 } from '@hermes/plugin-sdk'
 import { useId, useRef, useState } from 'react'
+import { describeError } from './errors'
 import { useLayoutEffect } from './react-hooks'
 import { AgentRouteChanged, requestAgent } from './rpc'
 
@@ -13,6 +14,8 @@ type SyncStatus = {
   pending: number | null
   last_sync_error: string | null
   recall_blocked?: boolean
+  migration_required?: boolean
+  pending_head?: Operation | null
 }
 
 type ConnectionStatus = SyncStatus & {
@@ -24,49 +27,86 @@ type ConnectionStatus = SyncStatus & {
   latency_ms?: number
 }
 
+type Operation = {
+  sequence: number
+  operation_id: string
+  action: string
+  target: string
+  last_error: string | null
+  age_seconds?: number | null
+  attempt_count?: number | null
+  last_attempt_seconds_ago?: number | null
+  capture_retry_seconds?: number | null
+  blocked_reason?: string | null
+}
 type QueuePage = {
-  items: {
-    sequence: number
-    operation_id: string
-    action: string
-    target: string
-    last_error: string | null
-  }[]
+  items: Operation[]
   next_offset: number | null
 }
 type DiagnosticsResult =
   | { success: true; status: ConnectionStatus }
   | { success: true; sync: SyncStatus; applied?: boolean }
   | ({ success: true } & QueuePage)
-  | { success: false; code: string }
+  | { success: false; code: string; error_code?: string }
 
 type Action = 'status' | 'sync_status' | 'retry_sync' | 'queue_page'
 
-const errors: Record<string, string> = {
-  profile_scope:
-    'Could not verify this agent. Reload the agent list and try again.',
-  configuration:
-    'Configure BrainBro under this agent’s Memory settings, save, and test again.',
-  local_state_unavailable: 'The agent’s local BrainBro queue is unavailable.',
-  connection_unverified:
-    'Test the connection and check collection access before retrying.',
-  recall_only: 'This agent is set to recall only.',
-  read_only_token: 'The collection token is read only.',
-  configuration_changed:
-    'BrainBro’s saved settings changed. Test the connection again.',
-  connection_failed: 'Could not connect to BrainBro.',
-  authentication_rejected: 'BrainBro rejected the token.',
-  access_denied: 'Access to BrainBro was denied.',
-  server_error: 'BrainBro returned a server error.',
-  tool_refused: 'BrainBro refused the operation for this collection.',
-  collection_mismatch: 'BrainBro returned a different collection.',
-  invalid_response: 'BrainBro returned an unsupported response.',
-  recall_blocked: 'Recall is blocked until an administrator reconciles memory.',
-}
 const queueLimit = 20
 
-function describeError(code: string | undefined, fallback: string) {
-  return code && Object.hasOwn(errors, code) ? errors[code] : fallback
+function duration(seconds: number) {
+  if (seconds < 60) return `${seconds}s`
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes}m`
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`
+}
+
+function operationHistory(item: Operation) {
+  const parts = []
+  if (item.age_seconds != null)
+    parts.push(`Queued ${duration(item.age_seconds)} ago`)
+  if (item.attempt_count != null) parts.push(`Attempts: ${item.attempt_count}`)
+  if (item.last_attempt_seconds_ago != null)
+    parts.push(`Last attempt ${duration(item.last_attempt_seconds_ago)} ago`)
+  if (item.capture_retry_seconds != null)
+    parts.push(
+      `Capture retry window: ${duration(item.capture_retry_seconds)} left`,
+    )
+  return parts.join(' · ')
+}
+
+function operationStatus(item: Operation, first: boolean) {
+  if (item.blocked_reason)
+    return describeError(item.blocked_reason, 'Administrator review required.')
+  if (item.last_error) return describeError(item.last_error, 'Sync error')
+  return first ? 'First in queue' : 'Waiting for earlier operations'
+}
+
+function blockedReason(sync: SyncStatus) {
+  return sync.migration_required
+    ? 'legacy_protocol'
+    : sync.pending_head?.blocked_reason
+}
+
+function canRetry(
+  connection: ConnectionStatus | null,
+  sync: SyncStatus | null,
+) {
+  return (
+    connection?.connected &&
+    connection.server_writable &&
+    sync?.writes_enabled &&
+    (sync.pending ?? 0) > 0 &&
+    !blockedReason(sync)
+  )
+}
+
+function retryFeedback(sync: SyncStatus, applied?: boolean) {
+  if (applied) return { error: false, text: 'One pending operation synced.' }
+  if (sync.pending === 0) return { error: false, text: 'The queue is empty.' }
+  return {
+    error: true,
+    text: 'No operation was applied. Inspect the first pending operation before retrying.',
+  }
 }
 
 export function Diagnostics({
@@ -89,12 +129,6 @@ export function Diagnostics({
   const [queuePage, setQueuePage] = useState<QueuePage | null>(null)
   const [queueOffset, setQueueOffset] = useState(0)
   const [feedback, setFeedback] = useState<{ error: boolean; text: string }>()
-  const canRetry =
-    connection?.connected &&
-    connection.server_writable &&
-    sync?.writes_enabled &&
-    sync.pending !== null &&
-    sync.pending > 0
 
   useLayoutEffect(() => {
     active.current = true
@@ -127,7 +161,7 @@ export function Diagnostics({
         setFeedback({
           error: true,
           text: describeError(
-            result.code,
+            result.error_code ?? result.code,
             'BrainBro couldn’t complete this action.',
           ),
         })
@@ -140,19 +174,14 @@ export function Diagnostics({
       } else {
         setSync(result.sync)
         if (action === 'retry_sync') {
-          setFeedback({
-            error: false,
-            text: result.applied
-              ? 'One pending operation synced.'
-              : 'No operation was applied. Inspect the queue for details.',
-          })
+          setFeedback(retryFeedback(result.sync, result.applied))
         }
       }
     } catch (error) {
       if (!current()) return
       const text =
         error instanceof AgentRouteChanged
-          ? errors.profile_scope
+          ? describeError('profile_scope', 'Reload the agent list.')
           : 'Couldn’t reach BrainBro diagnostics. Check the gateway and make sure its BrainBro plugin is up to date.'
       setFeedback({ error: true, text })
     } finally {
@@ -194,7 +223,7 @@ export function Diagnostics({
               ? 'Inspecting queue…'
               : 'Inspect pending operations'}
           </Button>
-          {canRetry ? (
+          {canRetry(connection, sync) ? (
             <Button
               type="button"
               variant="outline"
@@ -246,18 +275,21 @@ function PendingOperations({
   return (
     <section className="bb-notebook-state" aria-labelledby={headingId}>
       <h2 id={headingId}>Pending operations</h2>
-      <p>Operation metadata only; note content is never shown here.</p>
+      <p>
+        Changes sync in order. A failed operation holds up later ones. Only
+        metadata is shown.
+      </p>
       {page.items.length ? (
         <ul className="bb-notebook-notes">
-          {page.items.map((item) => (
+          {page.items.map((item, index) => (
             <li className="bb-notebook-note" key={item.operation_id}>
               <h3>
                 #{item.sequence} · {item.action} · {item.target}
               </h3>
+              <p>{operationStatus(item, offset + index === 0)}</p>
+              <p>{operationHistory(item)}</p>
               <p>
-                {item.last_error
-                  ? describeError(item.last_error, 'Sync error')
-                  : 'Pending'}
+                Operation ID: <code>{item.operation_id}</code>
               </p>
             </li>
           ))}
@@ -304,13 +336,7 @@ function DiagnosticSummary({
       ? 'Unverified'
       : connection.server_writable
         ? 'Read and write'
-        : 'Read only'
-  const lastError = sync?.last_sync_error
-    ? describeError(
-        sync.last_sync_error,
-        'The last sync attempt did not complete.',
-      )
-    : 'None recorded'
+        : 'Missing write permissions'
 
   return (
     <dl className="bb-notebook-metrics">
@@ -333,6 +359,9 @@ function DiagnosticSummary({
       <div>
         <dt>Collection permission</dt>
         <dd>{permission}</dd>
+        {connection?.server_writable === false && sync?.writes_enabled ? (
+          <dd>{describeError('read_only_token', permission)}</dd>
+        ) : null}
       </div>
       <div>
         <dt>Profile mode</dt>
@@ -344,6 +373,22 @@ function DiagnosticSummary({
             : 'Unknown'}
         </dd>
       </div>
+      <QueueSummary sync={sync} />
+    </dl>
+  )
+}
+
+function QueueSummary({ sync }: { sync: SyncStatus | null }) {
+  const lastError = sync?.last_sync_error
+    ? describeError(
+        sync.last_sync_error,
+        'The last sync attempt did not complete.',
+      )
+    : 'None recorded'
+  const head = sync?.pending_head
+  const blocked = sync && blockedReason(sync)
+  return (
+    <>
       <div>
         <dt>Pending operations</dt>
         <dd>{sync ? (sync.pending ?? 'Queue unavailable') : 'Unknown'}</dd>
@@ -352,6 +397,28 @@ function DiagnosticSummary({
         <dt>Last sync error</dt>
         <dd>{sync ? lastError : 'Unknown'}</dd>
       </div>
-    </dl>
+      {head ? (
+        <div>
+          <dt>First in queue</dt>
+          <dd>
+            #{head.sequence} · {head.action} · {head.target}
+          </dd>
+          <dd>{operationHistory(head)}</dd>
+        </div>
+      ) : null}
+      {blocked ? (
+        <div>
+          <dt>Sync blocked</dt>
+          <dd role="alert">
+            {describeError(blocked, 'Administrator review required.')}
+          </dd>
+        </div>
+      ) : sync?.pending && !sync.writes_enabled ? (
+        <div>
+          <dt>Sync paused</dt>
+          <dd>Pending writes stay local in recall-only mode.</dd>
+        </div>
+      ) : null}
+    </>
   )
 }

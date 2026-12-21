@@ -1,5 +1,6 @@
 import sqlite3
 import time
+from contextlib import closing
 from types import SimpleNamespace
 from unittest.mock import ANY, Mock, call
 from uuid import uuid4
@@ -106,7 +107,9 @@ def test_retry_checks_confirmation_profile_and_mode(hermes, desktop_rpc, remote,
 
 def test_retry_preserves_queue_without_verified_write_access(desktop_rpc, remote, queued_store):
     remote.side_effect = BrainBroError("offline", code=ErrorCode.CONNECTION_FAILED)
-    assert desktop_rpc("retry_sync", confirm=True)["code"] == "connection_unverified"
+    result = desktop_rpc("retry_sync", confirm=True)
+    assert result["code"] == "connection_unverified"
+    assert result["error_code"] == "connection_failed" and "offline" not in str(result)
     remote.side_effect = None
     remote.tools.return_value = READ
     assert desktop_rpc("retry_sync", confirm=True)["code"] == "read_only_token"
@@ -123,6 +126,19 @@ def test_retry_stops_if_profile_settings_change(hermes, desktop_rpc, remote, que
     assert desktop_rpc("retry_sync", confirm=True)["code"] == "configuration_changed"
     remote.assert_called_once_with("list_collections", {})
     assert queued_store.sync_status()["pending"] == 1
+
+
+def test_expired_capture_reports_the_block_without_retrying(desktop_rpc, remote, queued_store):
+    remote.side_effect = [remote.return_value, BrainBroError("lost", code=ErrorCode.TIMEOUT)]
+    assert not queued_store.replay()
+    with queued_store.outbox.transaction() as db:
+        db.execute("UPDATE attempt SET started=?", (time.time() - 24 * 3600,))
+    remote.reset_mock()
+    result = desktop_rpc("retry_sync", confirm=True)
+    assert result["success"] and not result["applied"]
+    assert result["sync"]["pending_head"]["blocked_reason"] == "capture_expired"
+    assert result["sync"]["pending_head"]["attempt_count"] == 1
+    remote.assert_not_called()
 
 
 def test_desktop_reports_unavailable_queue(hermes, desktop_rpc, remote):
@@ -331,7 +347,7 @@ def test_notebook_explicit_writes_and_receipts(desktop_rpc, notebook, remote, qu
 def test_import_only_returns_a_draft_link_and_respects_server_capabilities(
     desktop_rpc, notebook, remote, queued_store
 ):
-    url = "https://files.example/demo%20%5B1%5D.mp4"
+    url = "https://files.example/demo%20%5B1%5D.mp4?download=1&version=2"
     result = desktop_rpc("manage", action="import_file", url=url)
     assert result == {
         "success": True,
@@ -360,12 +376,35 @@ def test_import_only_returns_a_draft_link_and_respects_server_capabilities(
         "https://files.example/file\nname",
         "http://127.0.0.1/file",
         "http://localhost/file",
+        "https://files.example/file?download=1&X-Amz-Signature=private",
+        "https://files.example/file?X-Goog-Credential=private",
+        "https://files.example/file?sig=private",
+        "https://files.example/file?Key-Pair-Id=private",
+        "https://files.example/file?GoogleAccessId=private",
+        "https://files.example/file?api%5FKeY=private",
+        "https://files.example/file?%2574oken=private",
+        "https://files.example/file?next=https%3A%2F%2Fcdn.example%2Fx%3Faccess_token%3Dprivate",
     ],
 )
 def test_import_rejects_invalid_urls(desktop_rpc, notebook, remote, url):
     result = desktop_rpc("manage", action="import_file", url=url)
     assert result["code"] == "invalid_arguments" and url not in str(result)
-    remote.assert_called_once_with("list_collections", {})
+    remote.assert_not_called()
+
+
+def test_import_timeout_is_redacted_and_not_retried(desktop_rpc, notebook, remote):
+    url = "https://files.example/guide.pdf"
+    remote.side_effect = [
+        notebook.respond("list_collections", {}),
+        BrainBroError(url, code=ErrorCode.TIMEOUT),
+    ]
+    result = desktop_rpc("manage", action="import_file", url=url)
+    assert result["code"] == "timeout" and "Check BrainBro before retrying" in result["error"]
+    assert url not in str(result)
+    assert remote.call_args_list == [
+        call("list_collections", {}),
+        call("import_file", {"url": url}),
+    ]
 
 
 @pytest.mark.parametrize("field", ["id", "src", "markdown", "source_url"])
@@ -530,7 +569,7 @@ def test_manual_capture_refuses_unsafe_retry(desktop_rpc, notebook, remote, herm
         case "expired" | "clock":
             journal = hermes.home / "brainbro-memory" / "manual-captures.db"
             started = time.time() - 24 * 3600 if change == "expired" else time.time() + 60
-            with sqlite3.connect(journal) as db:
+            with closing(sqlite3.connect(journal)) as db, db:
                 db.execute("UPDATE capture_attempt SET started=?", (started,))
 
     result = desktop_rpc("manage", **params)

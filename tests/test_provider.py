@@ -98,9 +98,23 @@ def test_file_import_is_explicit_and_revalidates_the_profile(hermes, monkeypatch
     remote = Mock(return_value={"collections": [collection]})
     monkeypatch.setattr(BrainBroClient, "tools", tools)
     monkeypatch.setattr(BrainBroClient, "call", remote)
+
+    def visible():
+        return "brainbro_import_file" in {tool["name"] for tool in provider.get_tool_schemas()}
+
+    assert not visible()
+    assert not visible()
+    tools.assert_called_once()
     error = provider.handle_tool_call("brainbro_import_file", args)
     assert "1.4" in json.loads(error)["error"] and url not in error
 
+    tools.return_value = READ | WRITE | {"import_file"}
+    provider.handle_tool_call("brainbro_status", {})
+    assert visible()
+    tools.return_value = READ
+    denied = json.loads(provider.handle_tool_call("brainbro_import_file", args))
+    assert denied["code"] == "permission_denied"
+    assert not visible()
     tools.return_value = READ | WRITE | {"import_file"}
     remote.side_effect = [
         remote.return_value,

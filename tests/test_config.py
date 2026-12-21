@@ -14,8 +14,18 @@ class ConfigTests(unittest.TestCase):
     def test_settings(self):
         settings = Settings.from_reader(self.values.get)
         self.assertEqual(settings.limit, 5)
+        self.assertEqual(settings.import_timeout, 30)
         self.assertEqual(settings.mode, "recall-only")
         self.assertNotIn(self.values["BRAINBRO_API_TOKEN"], repr(settings))
+
+    def test_import_timeout_is_bounded_separately(self):
+        self.values["BRAINBRO_IMPORT_TIMEOUT"] = "60"
+        settings = Settings.from_reader(self.values.get)
+        self.assertEqual((settings.timeout, settings.import_timeout), (3, 60))
+        for invalid in ("0", "61", "nan", "private"):
+            self.values["BRAINBRO_IMPORT_TIMEOUT"] = invalid
+            with self.assertRaisesRegex(ValueError, "File import timeout"):
+                Settings.from_reader(self.values.get)
 
     def test_missing_collection(self):
         self.values.pop("BRAINBRO_DEFAULT_COLLECTION_ID")

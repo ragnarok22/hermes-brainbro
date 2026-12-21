@@ -88,6 +88,41 @@ import {
 } from "@hermes/plugin-sdk";
 import { useId, useRef, useState } from "react";
 
+// src/errors.ts
+var messages = {
+  profile_scope: "Could not verify this agent. Reload the agent list and try again.",
+  configuration: "Configure BrainBro under this agent\u2019s Memory settings, save, and test again.",
+  local_state_unavailable: "Check disk space and permissions on the agent\u2019s brainbro-memory directory. Keep the queue intact.",
+  connection_unverified: "Test the connection and check collection access before retrying.",
+  recall_only: "This agent is set to recall only.",
+  read_only_token: "Check the token\u2019s \u201CCapture\u201D and \u201CEdit and organize\u201D permissions.",
+  request_failed: "BrainBro could not complete the request. Test the connection before retrying.",
+  configuration_changed: "BrainBro\u2019s saved settings changed. Reload the agent and test the connection.",
+  connection_failed: "Cannot reach BrainBro. Check the MCP endpoint, TLS and network.",
+  timeout: "BrainBro timed out. Check the connection and request timeout.",
+  rate_limited: "BrainBro is rate limiting requests. Wait before retrying.",
+  authentication_rejected: "BrainBro rejected the token. Check the saved token in this agent\u2019s Memory settings.",
+  access_denied: "Check that the token has access to this collection.",
+  server_error: "Check BrainBro server health before retrying.",
+  http_error: "Check the MCP endpoint path and reverse proxy configuration.",
+  rpc_error: "BrainBro rejected the MCP request. Check server compatibility.",
+  tool_refused: "BrainBro refused the operation. Check permissions and the current note.",
+  collection_mismatch: "Check access to the saved default collection. Reload collections before trying again.",
+  unscoped_credential: "Use a token restricted to the intended collections.",
+  unsupported_feature: "Check the BrainBro version and the token\u2019s MCP permissions.",
+  invalid_response: "Unexpected BrainBro response. Verify any changes before retrying.",
+  recall_blocked: "Recall is blocked. Review pending changes with the agent administrator.",
+  reconciliation_required: "Compare the pending change with BrainBro before retrying. Keep the queue intact.",
+  credential_changed: "The token changed after a write attempt. Verify the original outcome before reconciliation.",
+  capture_expired: "The 23-hour retry window ended. Check BrainBro for the note before reconciling.",
+  clock_changed: "The clock moved backwards. Check the agent clock and verify the write in BrainBro.",
+  legacy_protocol: "Reconcile the previous plugin\u2019s pending writes offline before syncing.",
+  user_profile: "USER.md stays local. Reconcile this old user-profile write offline."
+};
+function describeError(code, fallback) {
+  return code && Object.hasOwn(messages, code) ? messages[code] : fallback;
+}
+
 // src/react-hooks.ts
 import { useLayoutEffect } from "react";
 
@@ -105,13 +140,36 @@ async function requestAgent(route, method, params, current) {
     registered,
     `plugin.brainbro.desktop.${method}`,
     { ...params, profile: registered.targetProfile },
-    9e4,
+    // Import may wait up to 60s for the download after the standard MCP checks.
+    method === "manage" && params.action === "import_file" ? 15e4 : 9e4,
     { spawnPriority: "foreground" }
   );
 }
 
 // src/browser.tsx
 import { Fragment, jsx, jsxs } from "react/jsx-runtime";
+var privateParam = /^(?:xamz|xgoog)|^(?:key|code|pass|sas)$|(?:token|apikey|accesskey|authkey|secretkey|keyid|keypairid|googleaccessid|secret|password|passwd|pwd|authorization|auth|credential|signature|sig|jwt|session|sessionid|policy|expires|hmac|bearer)$/;
+function publicFileUrl(url) {
+  try {
+    const parsed = new URL(url);
+    if (!["http:", "https:"].includes(parsed.protocol) || parsed.username || parsed.password || /[#\\\s]/.test(url))
+      return false;
+    let query = parsed.search.slice(1);
+    for (let i = 0; i < 3; i++) {
+      if (/:\/\/[^/?#]*@/.test(query)) return false;
+      for (const field of query.split(/[?&;]/)) {
+        const key = field.split("=", 1)[0].toLowerCase().replace(/[^a-z0-9]/g, "");
+        if (privateParam.test(key)) return false;
+      }
+      const decoded = decodeURIComponent(query.replace(/\+/g, " "));
+      if (decoded === query) return true;
+      query = decoded;
+    }
+  } catch {
+    return false;
+  }
+  return false;
+}
 function safeNoteUrl(note) {
   try {
     const url = new URL(note.url);
@@ -147,12 +205,20 @@ function readFailure(code) {
       return "This BrainBro server does not yet support collection browsing.";
     case "recall_blocked":
       return "Recall is blocked. Ask the agent administrator to reconcile memory.";
+    case "timeout":
+    case "connection_failed":
+    case "server_error":
+      return describeError(code, "Could not load the notebook.");
     default:
       return failure(code);
   }
 }
 function failure(code) {
   switch (code) {
+    case "timeout":
+    case "connection_failed":
+    case "server_error":
+      return `${describeError(code, "The request failed.")} Check BrainBro for changes before retrying.`;
     case "version_conflict":
     case "tool_refused":
       return "BrainBro refused the action. Reload the note or collection and check for changes before trying again.";
@@ -167,13 +233,20 @@ function failure(code) {
     case "collection_mismatch":
       return "The collection is no longer accessible. Reload collections.";
     default:
-      return "Could not verify the request. Check BrainBro before retrying.";
+      return describeError(
+        code,
+        "Could not verify the request. Check BrainBro before retrying."
+      );
   }
 }
 function importFailure(code) {
   switch (code) {
     case "invalid_arguments":
-      return "Use a public HTTP(S) file URL without credentials or a fragment.";
+      return "Use a public HTTP(S) file URL without credentials, signed parameters or a fragment.";
+    case "timeout":
+      return "File import timed out. Check BrainBro before retrying. For slow downloads, increase the file import timeout.";
+    case "permission_denied":
+      return "File import requires BrainBro 1.4+ and Capture permission. Reload collections.";
     case "tool_refused":
       return "BrainBro could not import the file. Check the direct link, file size and available storage.";
     default:
@@ -442,7 +515,13 @@ ${result.markdown}` : result.markdown;
   }
   function importFile() {
     const url = editor?.fileUrl.trim();
-    if (url) void mutate("import_file", { url });
+    if (!url) return;
+    if (!publicFileUrl(url)) {
+      setNotice("");
+      setError(importFailure("invalid_arguments"));
+      return;
+    }
+    void mutate("import_file", { url });
   }
   async function open() {
     if (!detail || !openNote || !current()) return;
@@ -916,26 +995,45 @@ import {
 } from "@hermes/plugin-sdk";
 import { useId as useId2, useRef as useRef2, useState as useState2 } from "react";
 import { Fragment as Fragment2, jsx as jsx2, jsxs as jsxs2 } from "react/jsx-runtime";
-var errors = {
-  profile_scope: "Could not verify this agent. Reload the agent list and try again.",
-  configuration: "Configure BrainBro under this agent\u2019s Memory settings, save, and test again.",
-  local_state_unavailable: "The agent\u2019s local BrainBro queue is unavailable.",
-  connection_unverified: "Test the connection and check collection access before retrying.",
-  recall_only: "This agent is set to recall only.",
-  read_only_token: "The collection token is read only.",
-  configuration_changed: "BrainBro\u2019s saved settings changed. Test the connection again.",
-  connection_failed: "Could not connect to BrainBro.",
-  authentication_rejected: "BrainBro rejected the token.",
-  access_denied: "Access to BrainBro was denied.",
-  server_error: "BrainBro returned a server error.",
-  tool_refused: "BrainBro refused the operation for this collection.",
-  collection_mismatch: "BrainBro returned a different collection.",
-  invalid_response: "BrainBro returned an unsupported response.",
-  recall_blocked: "Recall is blocked until an administrator reconciles memory."
-};
 var queueLimit = 20;
-function describeError(code, fallback) {
-  return code && Object.hasOwn(errors, code) ? errors[code] : fallback;
+function duration(seconds) {
+  if (seconds < 60) return `${seconds}s`;
+  const minutes = Math.floor(seconds / 60);
+  if (minutes < 60) return `${minutes}m`;
+  return `${Math.floor(minutes / 60)}h ${minutes % 60}m`;
+}
+function operationHistory(item) {
+  const parts = [];
+  if (item.age_seconds != null)
+    parts.push(`Queued ${duration(item.age_seconds)} ago`);
+  if (item.attempt_count != null) parts.push(`Attempts: ${item.attempt_count}`);
+  if (item.last_attempt_seconds_ago != null)
+    parts.push(`Last attempt ${duration(item.last_attempt_seconds_ago)} ago`);
+  if (item.capture_retry_seconds != null)
+    parts.push(
+      `Capture retry window: ${duration(item.capture_retry_seconds)} left`
+    );
+  return parts.join(" \xB7 ");
+}
+function operationStatus(item, first) {
+  if (item.blocked_reason)
+    return describeError(item.blocked_reason, "Administrator review required.");
+  if (item.last_error) return describeError(item.last_error, "Sync error");
+  return first ? "First in queue" : "Waiting for earlier operations";
+}
+function blockedReason(sync) {
+  return sync.migration_required ? "legacy_protocol" : sync.pending_head?.blocked_reason;
+}
+function canRetry(connection, sync) {
+  return connection?.connected && connection.server_writable && sync?.writes_enabled && (sync.pending ?? 0) > 0 && !blockedReason(sync);
+}
+function retryFeedback(sync, applied) {
+  if (applied) return { error: false, text: "One pending operation synced." };
+  if (sync.pending === 0) return { error: false, text: "The queue is empty." };
+  return {
+    error: true,
+    text: "No operation was applied. Inspect the first pending operation before retrying."
+  };
 }
 function Diagnostics({
   route,
@@ -952,7 +1050,6 @@ function Diagnostics({
   const [queuePage, setQueuePage] = useState2(null);
   const [queueOffset, setQueueOffset] = useState2(0);
   const [feedback, setFeedback] = useState2();
-  const canRetry = connection?.connected && connection.server_writable && sync?.writes_enabled && sync.pending !== null && sync.pending > 0;
   useLayoutEffect(() => {
     active.current = true;
     return () => {
@@ -979,7 +1076,7 @@ function Diagnostics({
         setFeedback({
           error: true,
           text: describeError(
-            result.code,
+            result.error_code ?? result.code,
             "BrainBro couldn\u2019t complete this action."
           )
         });
@@ -992,15 +1089,12 @@ function Diagnostics({
       } else {
         setSync(result.sync);
         if (action === "retry_sync") {
-          setFeedback({
-            error: false,
-            text: result.applied ? "One pending operation synced." : "No operation was applied. Inspect the queue for details."
-          });
+          setFeedback(retryFeedback(result.sync, result.applied));
         }
       }
     } catch (error) {
       if (!current()) return;
-      const text = error instanceof AgentRouteChanged ? errors.profile_scope : "Couldn\u2019t reach BrainBro diagnostics. Check the gateway and make sure its BrainBro plugin is up to date.";
+      const text = error instanceof AgentRouteChanged ? describeError("profile_scope", "Reload the agent list.") : "Couldn\u2019t reach BrainBro diagnostics. Check the gateway and make sure its BrainBro plugin is up to date.";
       setFeedback({ error: true, text });
     } finally {
       if (current()) setPending(null);
@@ -1045,7 +1139,7 @@ function Diagnostics({
             children: pending === "queue_page" ? "Inspecting queue\u2026" : "Inspect pending operations"
           }
         ),
-        canRetry ? /* @__PURE__ */ jsx2(
+        canRetry(connection, sync) ? /* @__PURE__ */ jsx2(
           Button2,
           {
             type: "button",
@@ -1089,8 +1183,8 @@ function PendingOperations({
   const headingId = useId2();
   return /* @__PURE__ */ jsxs2("section", { className: "bb-notebook-state", "aria-labelledby": headingId, children: [
     /* @__PURE__ */ jsx2("h2", { id: headingId, children: "Pending operations" }),
-    /* @__PURE__ */ jsx2("p", { children: "Operation metadata only; note content is never shown here." }),
-    page.items.length ? /* @__PURE__ */ jsx2("ul", { className: "bb-notebook-notes", children: page.items.map((item) => /* @__PURE__ */ jsxs2("li", { className: "bb-notebook-note", children: [
+    /* @__PURE__ */ jsx2("p", { children: "Changes sync in order. A failed operation holds up later ones. Only metadata is shown." }),
+    page.items.length ? /* @__PURE__ */ jsx2("ul", { className: "bb-notebook-notes", children: page.items.map((item, index) => /* @__PURE__ */ jsxs2("li", { className: "bb-notebook-note", children: [
       /* @__PURE__ */ jsxs2("h3", { children: [
         "#",
         item.sequence,
@@ -1099,7 +1193,12 @@ function PendingOperations({
         " \xB7 ",
         item.target
       ] }),
-      /* @__PURE__ */ jsx2("p", { children: item.last_error ? describeError(item.last_error, "Sync error") : "Pending" })
+      /* @__PURE__ */ jsx2("p", { children: operationStatus(item, offset + index === 0) }),
+      /* @__PURE__ */ jsx2("p", { children: operationHistory(item) }),
+      /* @__PURE__ */ jsxs2("p", { children: [
+        "Operation ID: ",
+        /* @__PURE__ */ jsx2("code", { children: item.operation_id })
+      ] })
     ] }, item.operation_id)) }) : /* @__PURE__ */ jsx2("p", { children: "No pending operations." }),
     /* @__PURE__ */ jsxs2("div", { className: "bb-notebook-actions", children: [
       /* @__PURE__ */ jsx2(
@@ -1130,11 +1229,7 @@ function DiagnosticSummary({
   sync
 }) {
   const connectionLabel = connection ? connection.connected ? "Connected" : describeError(connection.error_code, "Couldn\u2019t verify the connection.") : "Not tested";
-  const permission = connection?.server_writable == null ? "Unverified" : connection.server_writable ? "Read and write" : "Read only";
-  const lastError = sync?.last_sync_error ? describeError(
-    sync.last_sync_error,
-    "The last sync attempt did not complete."
-  ) : "None recorded";
+  const permission = connection?.server_writable == null ? "Unverified" : connection.server_writable ? "Read and write" : "Missing write permissions";
   return /* @__PURE__ */ jsxs2("dl", { className: "bb-notebook-metrics", children: [
     /* @__PURE__ */ jsxs2("div", { children: [
       /* @__PURE__ */ jsx2("dt", { children: "Connection" }),
@@ -1153,12 +1248,24 @@ function DiagnosticSummary({
     ] }) : null,
     /* @__PURE__ */ jsxs2("div", { children: [
       /* @__PURE__ */ jsx2("dt", { children: "Collection permission" }),
-      /* @__PURE__ */ jsx2("dd", { children: permission })
+      /* @__PURE__ */ jsx2("dd", { children: permission }),
+      connection?.server_writable === false && sync?.writes_enabled ? /* @__PURE__ */ jsx2("dd", { children: describeError("read_only_token", permission) }) : null
     ] }),
     /* @__PURE__ */ jsxs2("div", { children: [
       /* @__PURE__ */ jsx2("dt", { children: "Profile mode" }),
       /* @__PURE__ */ jsx2("dd", { children: sync ? sync.writes_enabled ? "Read and write" : "Recall only" : "Unknown" })
     ] }),
+    /* @__PURE__ */ jsx2(QueueSummary, { sync })
+  ] });
+}
+function QueueSummary({ sync }) {
+  const lastError = sync?.last_sync_error ? describeError(
+    sync.last_sync_error,
+    "The last sync attempt did not complete."
+  ) : "None recorded";
+  const head = sync?.pending_head;
+  const blocked = sync && blockedReason(sync);
+  return /* @__PURE__ */ jsxs2(Fragment2, { children: [
     /* @__PURE__ */ jsxs2("div", { children: [
       /* @__PURE__ */ jsx2("dt", { children: "Pending operations" }),
       /* @__PURE__ */ jsx2("dd", { children: sync ? sync.pending ?? "Queue unavailable" : "Unknown" })
@@ -1166,7 +1273,26 @@ function DiagnosticSummary({
     /* @__PURE__ */ jsxs2("div", { children: [
       /* @__PURE__ */ jsx2("dt", { children: "Last sync error" }),
       /* @__PURE__ */ jsx2("dd", { children: sync ? lastError : "Unknown" })
-    ] })
+    ] }),
+    head ? /* @__PURE__ */ jsxs2("div", { children: [
+      /* @__PURE__ */ jsx2("dt", { children: "First in queue" }),
+      /* @__PURE__ */ jsxs2("dd", { children: [
+        "#",
+        head.sequence,
+        " \xB7 ",
+        head.action,
+        " \xB7 ",
+        head.target
+      ] }),
+      /* @__PURE__ */ jsx2("dd", { children: operationHistory(head) })
+    ] }) : null,
+    blocked ? /* @__PURE__ */ jsxs2("div", { children: [
+      /* @__PURE__ */ jsx2("dt", { children: "Sync blocked" }),
+      /* @__PURE__ */ jsx2("dd", { role: "alert", children: describeError(blocked, "Administrator review required.") })
+    ] }) : sync?.pending && !sync.writes_enabled ? /* @__PURE__ */ jsxs2("div", { children: [
+      /* @__PURE__ */ jsx2("dt", { children: "Sync paused" }),
+      /* @__PURE__ */ jsx2("dd", { children: "Pending writes stay local in recall-only mode." })
+    ] }) : null
   ] });
 }
 
@@ -1206,7 +1332,10 @@ function brainBroError(response) {
       return {
         type: "error",
         title: "BrainBro couldn\u2019t search this collection",
-        description: "Check the BrainBro connection and token in this agent\u2019s Memory settings, then try again."
+        description: describeError(
+          response.code,
+          "Check the BrainBro connection and token in this agent\u2019s Memory settings, then try again."
+        )
       };
   }
 }

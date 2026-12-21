@@ -30,10 +30,14 @@ def recover(
         outbox.reconcile_head(operation, str(UUID(item_id)) if item_id else None)
     elif confirm_reconciled:
         outbox.clear_recall_after_reconciliation()
-    return {
-        "recall_blocked": outbox.recall_blocked(),
-        "pending": outbox.pending(),
-    }
+    # A malformed next entry must not make a committed acknowledgement look refused.
+    if confirm_reconciled:
+        return {"recall_blocked": outbox.recall_blocked(), "pending": outbox.pending()}
+    pending, head = outbox.sync_status()
+    result = {"recall_blocked": outbox.recall_blocked(), "pending": pending}
+    if head:
+        result["pending_head"] = head
+    return result
 
 
 def main():

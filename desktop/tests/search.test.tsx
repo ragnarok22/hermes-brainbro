@@ -260,7 +260,7 @@ test('connection settings report queue status and only retry on explicit confirm
   fireEvent.click(screen.getByRole('button', { name: 'Refresh queue' }))
   expect(
     await screen.findByText(
-      'BrainBro refused the operation for this collection.',
+      /BrainBro refused the operation. Check permissions/,
     ),
   ).toBeTruthy()
   expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull()
@@ -365,6 +365,11 @@ test('shows blocked recall and only queue metadata', async () => {
           action: 'remove',
           target: 'user',
           last_error: 'tool_refused',
+          blocked_reason: 'user_profile',
+          age_seconds: 7200,
+          attempt_count: 2,
+          last_attempt_seconds_ago: 80,
+          payload: 'private note',
         },
       ],
       next_offset: null,
@@ -377,10 +382,43 @@ test('shows blocked recall and only queue metadata', async () => {
     screen.getByRole('button', { name: 'Inspect pending operations' }),
   )
   await screen.findByText('#1 · remove · user')
+  expect(screen.getByText('one')).toBeTruthy()
+  expect(
+    screen.getByText(/Queued 2h 0m ago · Attempts: 2 · Last attempt 1m ago/),
+  ).toBeTruthy()
+  expect(screen.getByText(/USER.md stays local/)).toBeTruthy()
+  expect(screen.queryByText(/private note/)).toBeNull()
   expect(host.requestProfile.mock.calls.map((call) => call[1])).toEqual([
     'plugin.brainbro.desktop.sync_status',
     'plugin.brainbro.desktop.queue_page',
   ])
+})
+
+test('hides retry when a capture has expired even on a writable server', async () => {
+  host.requestProfile.mockResolvedValueOnce({
+    success: true,
+    status: {
+      connected: true,
+      server_writable: true,
+      writes_enabled: true,
+      pending: 2,
+      last_sync_error: 'timeout',
+      pending_head: {
+        sequence: 7,
+        action: 'add',
+        target: 'memory',
+        blocked_reason: 'capture_expired',
+      },
+      sync_guidance: 'private backend text',
+    },
+  })
+  render(<App view="connection" />)
+  await choose('This device')
+  fireEvent.click(screen.getByRole('button', { name: 'Test connection' }))
+  await screen.findByText(/23-hour retry window ended/)
+  expect(screen.getByText('#7 · add · memory')).toBeTruthy()
+  expect(screen.queryByText(/private backend text/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull()
 })
 
 test('discovers authorized collections and creates a note in the selected destination', async () => {
@@ -496,6 +534,18 @@ test('imports into a draft only on request and saves just the attachment Markdow
   fireEvent.change(body, { target: { value: 'Draft' } })
   fireEvent.click(screen.getByText('Attach a file from a URL'))
   const input = screen.getByLabelText<HTMLInputElement>('File URL')
+  for (const query of [
+    'X-Amz-Signature=secret',
+    '%2574oken=secret',
+    'key-pair-id=secret',
+  ]) {
+    fireEvent.change(input, { target: { value: `${url}?${query}` } })
+    fireEvent.click(screen.getByRole('button', { name: 'Import file' }))
+    expect(
+      screen.getByText(/without credentials, signed parameters/),
+    ).toBeTruthy()
+    expect(host.requestProfile).toHaveBeenCalledOnce()
+  }
   fireEvent.change(input, { target: { value: url } })
   expect(host.requestProfile).toHaveBeenCalledOnce()
   fireEvent.keyDown(input, { key: 'Enter' })
@@ -510,7 +560,7 @@ test('imports into a draft only on request and saves just the attachment Markdow
     second,
     'plugin.brainbro.desktop.manage',
     { profile: 'beta', action: 'import_file', url },
-    90000,
+    150000,
     { spawnPriority: 'foreground' },
   )
   expect(input.value).toBe('')
