@@ -259,6 +259,7 @@ numbered label.
 <summary>Notebook editing, counts, and manual retries</summary>
 
 - Edits use version checks and archival requires confirmation.
+  Save or cancel an open draft before changing collections or archiving a note.
   **Add to collection** keeps existing memberships. Scoped tokens cannot create
   roots or modify public notes or notes shared outside their scope.
 - The collection count includes other item types and locally suppressed items.

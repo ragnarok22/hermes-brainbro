@@ -826,6 +826,8 @@ test('loads a note for editing with its version and requires confirmation before
   expect((screen.getByLabelText('Note title') as HTMLInputElement).value).toBe(
     'Saved note',
   )
+  expect(screen.queryByRole('button', { name: 'Archive note' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Close note' })).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   fireEvent.click(screen.getByRole('button', { name: 'Archive note' }))
   expect(host.requestProfile).toHaveBeenCalledTimes(3)

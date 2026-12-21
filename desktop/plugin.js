@@ -972,7 +972,7 @@ ${result.markdown}` : result.markdown;
           {
             type: "button",
             variant: "outline",
-            disabled: pending || !!editor,
+            disabled: pending,
             onClick: editNote,
             children: "Edit note"
           }
@@ -1336,7 +1336,7 @@ ${result.markdown}` : result.markdown;
         "data-split": !!(detail || editor),
         children: [
           renderPage(),
-          detail || editor ? /* @__PURE__ */ jsxs4(
+          detail || editor ? /* @__PURE__ */ jsx4(
             "section",
             {
               id: inspectorId,
@@ -1344,10 +1344,7 @@ ${result.markdown}` : result.markdown;
               tabIndex: -1,
               ref: inspector,
               "aria-label": "Note workspace",
-              children: [
-                renderEditor(),
-                renderDetail()
-              ]
+              children: editor ? renderEditor() : renderDetail()
             }
           ) : null
         ]

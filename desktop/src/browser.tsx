@@ -612,7 +612,7 @@ export function CollectionBrowser({
             <Button
               type="button"
               variant="outline"
-              disabled={pending || !!editor}
+              disabled={pending}
               onClick={editNote}
             >
               Edit note
@@ -998,8 +998,7 @@ export function CollectionBrowser({
             ref={inspector}
             aria-label="Note workspace"
           >
-            {renderEditor()}
-            {renderDetail()}
+            {editor ? renderEditor() : renderDetail()}
           </section>
         ) : null}
       </div>
