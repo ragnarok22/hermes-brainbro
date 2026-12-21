@@ -233,7 +233,7 @@ operations remain available without file import.
 | To… | Use… |
 | --- | --- |
 | Find a note | Open **Search** to search the agent's authorized collections. Use **Show more** to expand an excerpt. |
-| Browse the notebook | Open **Collections** and choose **Load collections** to select a collection. Use **Browse collection** or **Load statistics** to inspect it. |
+| Browse the notebook | Open **Collections → Load collections**. Expand a branch and select a collection to browse its notes. Use the path above the tree to return to an ancestor. |
 | Edit the notebook | In **Collections**, an agent in `read-write` mode with the required permissions can create subcollections and notes, edit Markdown, add notes to collections, or archive notes. |
 | Attach a file | In a new or existing note, expand **Attach a file from a URL**, enter the public link and choose **Import file**. Review the Markdown and choose **Save note**. |
 | Check the connection or queue | Open **Connection & sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** shows the first pending change. **Inspect pending operations** lists IDs, age, sync attempts and any retry restrictions. |

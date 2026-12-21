@@ -7,6 +7,7 @@ import {
   type ProfileRoute,
 } from '@hermes/plugin-sdk'
 import { type FormEvent, useId, useRef, useState } from 'react'
+import { type Collection, CollectionTree } from './collection-tree'
 import { describeError } from './errors'
 import { useLayoutEffect } from './react-hooks'
 import { requestAgent } from './rpc'
@@ -17,13 +18,6 @@ type Detail = Note & {
   version: string | null
   collections: string[]
   editable: boolean
-}
-type Collection = {
-  id: string
-  name: string
-  kind: string
-  parent: string | null
-  item_count: number
 }
 type Action =
   | 'create_collection'
@@ -638,25 +632,11 @@ export function CollectionBrowser({
     )
   }
 
-  function renderCollectionPicker() {
-    if (!catalog) return null
-    return (
-      <label className="bb-notebook-picker">
-        <span>Collection</span>
-        <select
-          value={selected}
-          disabled={pending}
-          onChange={(event) => {
-            setSelected(event.target.value)
-            clearNotes()
-            setError('')
-            setNotice('')
-          }}
-        >
-          <CollectionOptions catalog={catalog} />
-        </select>
-      </label>
-    )
+  function selectCollection(id: string) {
+    if (pending || editor) return
+    setSelected(id)
+    clearNotes()
+    void run('list', { collection_id: id, offset: 0, limit: 10 })
   }
 
   function renderCollectionManagement() {
@@ -671,7 +651,7 @@ export function CollectionBrowser({
             manage notes.
           </p>
         )}
-        {can('create_collection') ? (
+        {can('create_collection') && !editor ? (
           <details className="bb-notebook-disclosure">
             <summary>New subcollection</summary>
             <form
@@ -856,7 +836,7 @@ export function CollectionBrowser({
                     type="button"
                     size="sm"
                     variant="ghost"
-                    disabled={pending}
+                    disabled={pending || !!editor}
                     aria-current={detail?.id === note.id ? 'true' : undefined}
                     aria-controls={
                       detail?.id === note.id ? inspectorId : undefined
@@ -873,7 +853,7 @@ export function CollectionBrowser({
               <Button
                 type="button"
                 variant="outline"
-                disabled={pending || offset === 0}
+                disabled={pending || !!editor || offset === 0}
                 onClick={() =>
                   void run(
                     'list',
@@ -889,7 +869,7 @@ export function CollectionBrowser({
               <Button
                 type="button"
                 variant="outline"
-                disabled={pending || page.next_offset === null}
+                disabled={pending || !!editor || page.next_offset === null}
                 onClick={() =>
                   void run(
                     'list',
@@ -926,19 +906,26 @@ export function CollectionBrowser({
             </Button>
           ) : null}
         </div>
-        {catalog ? null : (
+        {catalog ? (
+          <CollectionTree
+            collections={catalog.collections}
+            selected={selected}
+            defaultId={catalog.default_collection_id}
+            disabled={pending || !!editor}
+            select={selectCollection}
+          />
+        ) : (
           <p>
             Load collections to choose one, or browse the agent’s default
             collection.
           </p>
         )}
         <div className="bb-notebook-collection-toolbar">
-          {renderCollectionPicker()}
           <div className="bb-notebook-actions">
             <Button
               type="button"
               variant={catalog ? 'outline' : undefined}
-              disabled={pending}
+              disabled={pending || !!editor}
               onClick={() => void run('collections', {})}
             >
               {catalog ? 'Reload collections' : 'Load collections'}
@@ -946,7 +933,7 @@ export function CollectionBrowser({
             <Button
               type="button"
               variant={catalog ? undefined : 'outline'}
-              disabled={pending}
+              disabled={pending || !!editor}
               onClick={() =>
                 void run('list', paramsFor({ offset: 0, limit: 10 }))
               }

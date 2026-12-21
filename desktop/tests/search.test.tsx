@@ -436,8 +436,8 @@ test('discovers authorized collections and creates a note in the selected destin
         id: 'two',
         name: 'Projects',
         kind: 'project',
-        parent: null,
-        item_count: 0,
+        parent: 'one',
+        item_count: 3,
       },
     ],
     default_collection_id: 'one',
@@ -451,15 +451,28 @@ test('discovers authorized collections and creates a note in the selected destin
   }
   host.requestProfile
     .mockResolvedValueOnce(catalog)
+    .mockResolvedValueOnce({ success: true, items: [], next_offset: null })
     .mockResolvedValueOnce({ success: true, id: 'note' })
     .mockResolvedValueOnce(catalog)
   render(<App />)
   await choose('This device')
   navigate('Collections')
   fireEvent.click(screen.getByRole('button', { name: 'Load collections' }))
-  const selector = await screen.findByLabelText('Collection')
-  expect((selector as HTMLSelectElement).value).toBe('one')
-  fireEvent.change(selector, { target: { value: 'two' } })
+  const tree = within(await screen.findByLabelText('Collection hierarchy'))
+  expect(
+    tree
+      .getByRole('button', { name: 'Memory Default 0' })
+      .getAttribute('aria-current'),
+  ).toBe('location')
+  fireEvent.click(tree.getByRole('button', { name: 'Collapse Memory' }))
+  expect(tree.queryByText('Projects')).toBeNull()
+  fireEvent.click(tree.getByRole('button', { name: 'Expand Memory' }))
+  fireEvent.click(tree.getByRole('button', { name: 'Projects 3' }))
+  await screen.findByText('No visible notes on this page.')
+  expect(
+    within(screen.getByLabelText('Collection path')).getByText('Projects'),
+  ).toBeTruthy()
+  expect(host.requestProfile.mock.calls[1][2].collection_id).toBe('two')
   fireEvent.click(screen.getByRole('button', { name: 'New note' }))
   expect(screen.queryByText('Attach a file from a URL')).toBeNull()
   fireEvent.change(screen.getByLabelText('Note title'), {
@@ -623,7 +636,7 @@ test('loads a note for editing with its version and requires confirmation before
   await choose('This device')
   navigate('Collections')
   fireEvent.click(screen.getByRole('button', { name: 'Load collections' }))
-  await screen.findByLabelText('Collection')
+  await screen.findByLabelText('Collection hierarchy')
   fireEvent.click(screen.getByRole('button', { name: 'Browse collection' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Read full note' }))
   fireEvent.click(await screen.findByRole('button', { name: 'Edit note' }))
