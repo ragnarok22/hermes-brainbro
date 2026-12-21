@@ -324,10 +324,10 @@ class MemoryStore:
         # changes. Keep their queue records for explicit reconciliation.
         if self.outbox.migration_required() or payload.get("target") == "user":
             raise reconciliation()
+        previous_attempt = self.outbox.attempted(operation)
         scope, writable = self.api.verify(for_write=True)
         if not writable:
             raise BrainBroError("BrainBro refused writes.", code=ErrorCode.TOOL_REFUSED)
-        previous_attempt = self.outbox.attempted(operation)
         plan = previous_attempt or self._make_plan(payload, scope)
         kind = plan["kind"]
         if kind == "existing":

@@ -215,7 +215,9 @@ def test_ambiguous_capture_needs_reconciliation(pair, tmp_path, change):
     )
     assert sync["pending_head"]["capture_retry_seconds"] is None
     assert sync["sync_guidance"]
-    assert not restored.replay()
+    with patch.object(client, "tools") as tools:
+        assert not restored.replay()
+        tools.assert_not_called()
     error_code(restored, ErrorCode.RECONCILIATION_REQUIRED)
     assert len([args for name, args in client.calls if name == "capture"]) == 1
     operation = restored.queue_page(offset=0, limit=1)["items"][0]["operation_id"]

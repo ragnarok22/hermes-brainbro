@@ -424,8 +424,18 @@ class Outbox:
 
     def attempted(self, operation):
         with self.transaction() as db:
-            row = db.execute("SELECT plan FROM attempt WHERE operation=?", (operation,)).fetchone()
-            return json.loads(row[0]) if row else None
+            row = db.execute(
+                "SELECT credential, started, plan FROM attempt WHERE operation=?", (operation,)
+            ).fetchone()
+            if row is None:
+                return None
+            credential, started, raw = row
+            plan = json.loads(raw)
+            # Skip network discovery for a blocked retry. begin_attempt checks
+            # again immediately before the write in case the window just closed.
+            if _retry_block(credential, self._credential, time.time() - started, plan["kind"]):
+                raise reconciliation()
+            return plan
 
     def _finish(self, db, seq, operation, payload, unhide, result):
         identity = payload["identity"]
