@@ -403,8 +403,10 @@ uv run --no-sync uv build --no-build-isolation
 ```
 
 Use `uv run ruff format .` to apply formatting. [CI](.github/workflows/ci.yml)
-checks Python 3.11–3.14, audits dependencies, and exercises real Hermes versions
-and the [pinned BrainBro v1.4.0 backend][brainbro-pin] with PostgreSQL.
+checks Python 3.11–3.14, audits dependencies, and tests the plugin against
+Hermes 1.0.0 and the [pinned BrainBro v1.4.0 backend][brainbro-pin] with
+PostgreSQL. The Hermes job uses the host's YAML parser to verify that the
+update feed and manifest agree on the minimum supported version.
 
 </details>
 
