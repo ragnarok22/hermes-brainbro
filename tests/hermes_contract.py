@@ -356,8 +356,23 @@ def verify_native_config(home: Path, endpoint: str) -> None:
         assert beta_env.read_text() == OTHER_ENV
         assert (beta / "config.yaml").read_bytes() == original_config
 
+        # OAuth profiles can be saved before the operator opens the browser.
+        response = client.put(
+            CONFIG_URL,
+            params=beta_params,
+            json={"values": {"mcp_url": f"{endpoint}/api/mcp", "auth": "oauth"}},
+        )
+        assert response.status_code == 200, response.text
+        with serving(beta):
+            assert not load_provider("brainbro").is_available()
+            handler = import_module("hermes_cli.plugin_rpc").plugin_rpc_handler(
+                "plugin.brainbro.desktop.status"
+            )
+            assert handler({"profile": "beta"}, session_id=None)["code"] == "oauth_required"
+        assert "BRAINBRO_API_TOKEN" not in beta_env.read_text()
         values = {
             "mcp_url": f"{endpoint}/beta",
+            "auth": "token",
             "default_collection_id": COLLECTIONS["beta"],
             "api_token": "initial-token",
             "mode": "read-write",

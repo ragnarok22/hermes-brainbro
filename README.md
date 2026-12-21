@@ -134,6 +134,8 @@ rejection. To disconnect, run `python -m brainbro_memory.auth logout --home PROF
 before changing the endpoint or authentication method. This revokes the
 connection and clears its local tokens. If BrainBro already revoked access,
 log out locally and sign in again. Verify in a fresh agent conversation.
+If revocation fails, the profile keeps its tokens so you can retry logout.
+Desktop reports a missing or expired OAuth connection under **Connection & sync**.
 
 ### Verify the connection
 

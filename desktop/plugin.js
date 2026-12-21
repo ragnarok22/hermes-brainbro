@@ -305,7 +305,7 @@ var messages = {
   timeout: "BrainBro timed out. Check the connection and request timeout.",
   rate_limited: "BrainBro is rate limiting requests. Wait before retrying.",
   authentication_rejected: "BrainBro rejected the token. Check the saved token in this agent\u2019s Memory settings.",
-  oauth_required: "BrainBro authorization expired or was revoked. Reconnect on the agent host.",
+  oauth_required: "Check this profile\u2019s OAuth connection. Sign in to BrainBro on the agent host.",
   access_denied: "Check that the token has access to this collection.",
   server_error: "Check BrainBro server health before retrying.",
   http_error: "Check the MCP endpoint path and reverse proxy configuration.",

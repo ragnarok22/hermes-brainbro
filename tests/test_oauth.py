@@ -23,7 +23,14 @@ from brainbro_memory.outbox import Outbox
 @pytest.fixture
 def server(hermes):
     state = SimpleNamespace(
-        rotations=0, revoked=False, challenge="", reject=False, extra=set(), invalid=False
+        rotations=0,
+        revoked=False,
+        challenge="",
+        reject=False,
+        extra=set(),
+        invalid=False,
+        metadata={},
+        offline=False,
     )
 
     class Handler(BaseHTTPRequestHandler):
@@ -44,6 +51,7 @@ def server(hermes):
                         "registration_endpoint": origin + "/api/auth/oauth/register/",
                         "revocation_endpoint": origin + "/api/auth/oauth/revoke/",
                         "code_challenge_methods_supported": ["S256"],
+                        **state.metadata,
                     }
                 )
 
@@ -75,6 +83,9 @@ def server(hermes):
             params = parse_qs(raw.decode())
             assert params["client_id"] == ["app"]
             if self.path.endswith("/revoke/"):
+                if state.offline:
+                    self.answer({"error": "private detail"}, 503)
+                    return
                 assert params["token"] == [f"refresh-{state.rotations}"]
                 state.revoked = True
                 self.answer({})
@@ -201,3 +212,48 @@ def test_invalid_callback_and_unscoped_grant_are_never_saved(server, hermes):
     assert exc.value.code == ErrorCode.UNSCOPED_CREDENTIAL
     assert server.revoked
     assert not (hermes.home / "brainbro-memory/oauth.json").exists()
+
+
+def test_manual_login_is_profile_bound_and_failed_revoke_keeps_tokens(
+    server, hermes, monkeypatch, capsys
+):
+    hermes.env["BRAINBRO_API_TOKEN"] = "unused-personal-token"
+    result = hermes.desktop.status_rpc({"profile": "alpha"})
+    assert result["code"] == "oauth_required"
+    server.metadata["token_endpoint"] = "https://other.invalid/token"
+    with pytest.raises(BrainBroError) as exc:
+        OAuthSession.login(
+            hermes.home, server.settings, "http://127.0.0.1/callback", server.authorize
+        )
+    assert exc.value.code == ErrorCode.INVALID_RESPONSE
+    server.metadata.clear()
+
+    def complete(prompt):
+        assert "hidden" in prompt
+        url = capsys.readouterr().out.strip().splitlines()[-1]
+        assert url.startswith(server.settings.url.removesuffix("/api/mcp") + "/oauth/authorize?")
+        return server.authorize(url)
+
+    monkeypatch.setattr(auth, "getpass", complete)
+    monkeypatch.setattr("sys.argv", ["auth", "login", "--manual", "--home", str(hermes.home)])
+    auth.main()
+    result = hermes.desktop.status_rpc({"profile": "alpha"})
+    assert result["status"]["auth"] == "oauth"
+    assert "unused-personal-token" not in str(result) and "refresh-" not in str(result)
+    session = OAuthSession.current(hermes.home, server.settings.url)
+    copy = hermes.home / "other" / "brainbro-memory"
+    copy.mkdir(mode=0o700, parents=True)
+    cloned = copy / "oauth.json"
+    cloned.write_bytes(session.path.read_bytes())
+    cloned.chmod(0o600)
+    with pytest.raises(SettingsError):
+        OAuthSession.current(copy.parent, server.settings.url)
+    server.offline = True
+    monkeypatch.setattr("sys.argv", ["auth", "logout"])
+    with pytest.raises(SystemExit, match="1"):
+        auth.main()
+    assert "private" not in capsys.readouterr().err
+    assert session.path.read_bytes() == cloned.read_bytes() and not server.revoked
+    server.offline = False
+    auth.main()
+    assert not session.path.exists() and server.revoked

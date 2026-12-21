@@ -5,9 +5,10 @@ from uuid import UUID
 
 from hermes_constants import profile_name_for_home
 
-from .client import BrainBroClient, BrainBroError, error_message
+from .client import BrainBroClient, BrainBroError, ErrorCode, error_message
 from .management import NotebookError, NotebookManager, checked_id
 from .notebook_tools import page
+from .oauth import OAuthRequired
 from .profile import ProfileError, active_profile_home, profile_settings, resolve_profile_settings
 from .store import MemoryStore
 
@@ -32,6 +33,8 @@ def _profile_store(profile: object, *, primary: bool) -> tuple[Path, MemoryStore
         settings = resolve_profile_settings(home)
     except BrainBroError as error:
         raise DesktopError(error.code.value, error_message(error.code)) from None
+    except OAuthRequired as error:
+        raise DesktopError(ErrorCode.OAUTH_REQUIRED.value, str(error)) from None
     except ValueError:
         raise DesktopError("configuration", "Configure BrainBro in this profile's .env.") from None
     return home, MemoryStore(BrainBroClient(settings), home, primary=primary)

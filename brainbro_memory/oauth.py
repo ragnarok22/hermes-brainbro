@@ -26,6 +26,10 @@ from .outbox import open_private
 LIMIT = 64 * 1024
 
 
+class OAuthRequired(SettingsError):
+    """OAuth is configured, but this profile has no usable grant."""
+
+
 def _invalid():
     return BrainBroError("Invalid OAuth response.", code=ErrorCode.INVALID_RESPONSE)
 
@@ -136,8 +140,9 @@ class OAuthSession:
             with session._lock():
                 return replace(session, grant=session._read()["grant"])
         except BrainBroError:
-            raise SettingsError(
-                "Sign in to BrainBro with python -m brainbro_memory.auth login for this profile."
+            raise OAuthRequired(
+                "Check this profile's OAuth connection on the agent host. "
+                "Run python -m brainbro_memory.auth login --home PROFILE_HOME to sign in."
             ) from None
 
     def _save(self, data):

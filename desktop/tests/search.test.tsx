@@ -394,6 +394,23 @@ test('shows blocked recall and only queue metadata', async () => {
   ])
 })
 
+test('directs OAuth setup to the agent host and reports the active method after login', async () => {
+  host.requestProfile
+    .mockResolvedValueOnce({ success: false, code: 'oauth_required' })
+    .mockResolvedValueOnce({
+      success: true,
+      status: { connected: true, auth: 'oauth', writes_enabled: false },
+    })
+  render(<App view="connection" />)
+  await choose('This device')
+  const check = screen.getByRole('button', { name: 'Test connection' })
+  fireEvent.click(check)
+  await screen.findByText(/Sign in to BrainBro on the agent host/)
+  fireEvent.click(check)
+  await screen.findByText('OAuth')
+  expect(screen.queryByText(/Sign in to BrainBro/)).toBeNull()
+})
+
 test('hides retry when a capture has expired even on a writable server', async () => {
   host.requestProfile.mockResolvedValueOnce({
     success: true,

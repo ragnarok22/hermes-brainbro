@@ -22,7 +22,7 @@ const messages: Record<string, string> = {
   authentication_rejected:
     'BrainBro rejected the token. Check the saved token in this agent’s Memory settings.',
   oauth_required:
-    'BrainBro authorization expired or was revoked. Reconnect on the agent host.',
+    'Check this profile’s OAuth connection. Sign in to BrainBro on the agent host.',
   access_denied: 'Check that the token has access to this collection.',
   server_error: 'Check BrainBro server health before retrying.',
   http_error: 'Check the MCP endpoint path and reverse proxy configuration.',
