@@ -2,6 +2,35 @@
 
 ## Unreleased
 
+## [0.4.0] — 2026-12-21
+
+### Added
+
+- Connect a profile to BrainBro 1.4.0+ with OAuth on the agent host. Sign in
+  through a browser or over SSH, refresh automatically and revoke on logout.
+  Existing personal tokens remain the default.
+- Ask a primary agent to browse collections, create subcollections and notes,
+  edit and organize notes, or archive a note with confirmation. Direct changes
+  require read-write mode and the corresponding BrainBro permissions.
+- Explore nested collections in Desktop with expandable branches, counts,
+  breadcrumbs and a default collection indicator.
+- Review note history with the agent or compare revisions in Desktop on
+  BrainBro 1.4.0+. Restore revisions in BrainBro.
+- Show attachment cards in drafts and saved notes, including filenames, file
+  types and sizes when available. Open the parent note in BrainBro to view files.
+
+### Fixed
+
+- Distinguish permission-check timeouts from file download timeouts.
+- Check blocked sync attempts before contacting BrainBro.
+- Preserve collapsed branches and prevent other note actions from discarding
+  an open edit in Desktop.
+
+### Changed
+
+- Run the Hermes contract in CI against Hermes 1.0.0 only. The declared
+  minimum remains 0.23.6.
+
 ## [0.3.0] — 2026-12-21
 
 ### Added
