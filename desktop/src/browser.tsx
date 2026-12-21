@@ -49,7 +49,7 @@ type ReadMethod = 'list' | 'detail' | 'stats' | 'collections'
 type ReadSuccess = Extract<Result, { success: true }>
 type MutationResult =
   | { success: true; id: string; markdown?: string }
-  | { success: false; code: string }
+  | { success: false; code: string; during_import?: boolean }
 type Editor = {
   type: 'new' | 'edit'
   title: string
@@ -383,9 +383,11 @@ export function CollectionBrowser({
       if (!result || !current()) return false
       if (!result.success) {
         setError(
-          action === 'import_file'
-            ? importFailure(result.code)
-            : failure(result.code),
+          action === 'import_file' && result.during_import === false
+            ? readFailure(result.code)
+            : action === 'import_file'
+              ? importFailure(result.code)
+              : failure(result.code),
         )
         return false
       }

@@ -371,9 +371,7 @@ class BrainBroMemoryProvider(MemoryProvider):
             return json.dumps(
                 {
                     "code": error.code.value,
-                    "error": error_message(
-                        error.code, importing=tool_name == "brainbro_import_file"
-                    ),
+                    "error": error_message(error.code, importing=error.during_import),
                 }
             )
 

@@ -392,6 +392,14 @@ def test_import_rejects_invalid_urls(desktop_rpc, notebook, remote, url):
     remote.assert_not_called()
 
 
+def test_import_discovery_timeout_uses_normal_timeout(desktop_rpc, notebook, remote):
+    remote.side_effect = BrainBroError("private", code=ErrorCode.TIMEOUT)
+    result = desktop_rpc("manage", action="import_file", url="https://files.example/guide.pdf")
+    assert result["code"] == "timeout" and not result["during_import"]
+    assert "request timeout" in result["error"]
+    remote.assert_called_once_with("list_collections", {})
+
+
 def test_import_timeout_is_redacted_and_not_retried(desktop_rpc, notebook, remote):
     url = "https://files.example/guide.pdf"
     remote.side_effect = [
@@ -400,6 +408,7 @@ def test_import_timeout_is_redacted_and_not_retried(desktop_rpc, notebook, remot
     ]
     result = desktop_rpc("manage", action="import_file", url=url)
     assert result["code"] == "timeout" and "Check BrainBro before retrying" in result["error"]
+    assert result["during_import"]
     assert url not in str(result)
     assert remote.call_args_list == [
         call("list_collections", {}),

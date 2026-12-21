@@ -218,13 +218,17 @@ def manage_rpc(params: dict, *, session_id: str | None = None) -> dict:
         if not isinstance(action, str):
             raise NotebookError("invalid_arguments", "Choose a notebook action.")
         return {"success": True, **manager.mutate(action, params)}
-    except (DesktopError, NotebookError) as error:
+    except DesktopError as error:
+        return {**_failed(error), "during_import": False}
+    except NotebookError as error:
         return {"success": False, "code": error.code, "error": str(error)}
     except BrainBroError as error:
         # Never forward upstream text (it can contain private note/collection data).
         # Mutations are never automatically retried.
-        importing = params.get("action") == "import_file"
-        message = error_message(error.code, importing=importing)
-        if not importing:
+        message = error_message(error.code, importing=error.during_import)
+        if params.get("action") != "import_file":
             message += " Verify changes before retrying."
-        return _failed(DesktopError(error.code.value, message))
+        return {
+            **_failed(DesktopError(error.code.value, message)),
+            "during_import": error.during_import,
+        }

@@ -414,7 +414,7 @@ function CollectionBrowser({
       if (!result || !current()) return false;
       if (!result.success) {
         setError(
-          action === "import_file" ? importFailure(result.code) : failure(result.code)
+          action === "import_file" && result.during_import === false ? readFailure(result.code) : action === "import_file" ? importFailure(result.code) : failure(result.code)
         );
         return false;
       }

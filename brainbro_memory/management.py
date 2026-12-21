@@ -300,7 +300,11 @@ class NotebookManager:
         if action == "create_note":
             self.store.outbox.begin_manual_capture(self.store.settings, arguments)
         self.check_current()
-        result = self.client.call(ACTIONS[action], arguments)
+        try:
+            result = self.client.call(ACTIONS[action], arguments)
+        except BrainBroError as error:
+            error.during_import = action == "import_file"
+            raise
         self.check_current()
         if action == "import_file":
             return file_receipt(result, arguments["url"])
