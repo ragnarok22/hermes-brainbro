@@ -5,7 +5,8 @@ from uuid import uuid4
 
 import pytest
 from apps.accounts.models import ApiToken, OAuthClient, Permission
-from apps.items.models import Collection, Item
+from apps.items.models import Collection, Item, NoteImage
+from apps.items.safe_http import Fetched
 from apps.mcp.models import CaptureKey
 
 from brainbro_memory.client import BrainBroClient, BrainBroError, ErrorCode
@@ -194,7 +195,15 @@ def test_manual_notebook_http_contract(live_server, user, tmp_path):
     store = MemoryStore(BrainBroClient(settings), tmp_path, primary=True)
     manager = NotebookManager(store, lambda: None)
     catalog = manager.catalog()
-    assert len(catalog["collections"]) == 2 and all(catalog["capabilities"].values())
+    assert len(catalog["collections"]) == 2
+    for action in (
+        "create_collection",
+        "create_note",
+        "edit_note",
+        "organize_note",
+        "archive_note",
+    ):
+        assert catalog["capabilities"][action]
     child = manager.mutate(
         "create_collection", {"parent_id": str(second.id), "name": "Work", "kind": "project"}
     )["id"]
@@ -229,6 +238,49 @@ def test_manual_notebook_http_contract(live_server, user, tmp_path):
     manager.mutate("archive_note", {"id": note_id, "version": detail["version"], "confirm": True})
     assert Item.objects.get(pk=note_id).status == Item.Status.ARCHIVED
     assert store.sync_status()["pending"] == 0
+
+
+@pytest.mark.django_db(transaction=True)
+def test_file_import_http_contract(live_server, user, tmp_path, settings, monkeypatch):
+    settings.MEDIA_ROOT = tmp_path / "media"
+    collection = Collection.objects.create(owner=user, name="Files")
+    _, token = credential(user, collection)
+    config = Settings(
+        url=live_server.url + "/api/mcp",
+        token=token,
+        collection_id=str(collection.id),
+        mode="read-write",
+        timeout=5,
+    )
+    store = MemoryStore(BrainBroClient(config), tmp_path, primary=True)
+    manager = NotebookManager(store, lambda: None)
+    assert "import_file" in store.status()["features"]
+    assert manager.catalog()["capabilities"]["import_file"]
+    url = "https://files.example/notes%20%5Bdraft%5D.txt"
+
+    # Only the external download is stubbed. BrainBro inspects and stores the file.
+    def fetch(source, **kwargs):
+        assert source == url
+        return Fetched(url=source, content_type="text/plain", charset=None, content=b"Fixture")
+
+    monkeypatch.setattr("apps.mcp.tools.fetch", fetch)
+    receipt = manager.mutate("import_file", {"url": url})
+    attachment = NoteImage.objects.get(pk=receipt["id"])
+    assert attachment.note_id is None and attachment.unused_since
+    assert receipt["kind"] == "file"
+    assert receipt["markdown"] == rf"![notes \[draft\].txt]({attachment.src})"
+    assert url not in str(receipt)
+    assert store.sync_status()["pending"] == 0
+
+    body = "Reference material\n\n" + receipt["markdown"]
+    assert store.remember("memory", body, explicit=True)["synced"]
+    attachment.refresh_from_db()
+    assert attachment.unused_since is None
+    assert store.detail(str(attachment.note_id))["body"] == body
+    _, reader = credential(user, collection, write=False)
+    read_only = MemoryStore(BrainBroClient(replace(config, token=reader)), tmp_path, primary=True)
+    assert "import_file" not in read_only.status()["features"]
+    assert not NotebookManager(read_only, lambda: None).catalog()["capabilities"]["import_file"]
 
 
 @pytest.mark.django_db(transaction=True)

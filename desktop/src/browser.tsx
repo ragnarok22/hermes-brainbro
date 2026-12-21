@@ -27,6 +27,7 @@ type Collection = {
 type Action =
   | 'create_collection'
   | 'create_note'
+  | 'import_file'
   | 'edit_note'
   | 'organize_note'
   | 'archive_note'
@@ -46,12 +47,13 @@ type Result =
 type ReadMethod = 'list' | 'detail' | 'stats' | 'collections'
 type ReadSuccess = Extract<Result, { success: true }>
 type MutationResult =
-  | { success: true; id: string }
+  | { success: true; id: string; markdown?: string }
   | { success: false; code: string }
 type Editor = {
   type: 'new' | 'edit'
   title: string
   body: string
+  fileUrl: string
   destination: string
   operationId: string
   started: number
@@ -136,6 +138,17 @@ function failure(code: string) {
   }
 }
 
+function importFailure(code: string) {
+  switch (code) {
+    case 'invalid_arguments':
+      return 'Use a public HTTP(S) file URL without credentials or a fragment.'
+    case 'tool_refused':
+      return 'BrainBro could not import the file. Check the direct link, file size and available storage.'
+    default:
+      return failure(code)
+  }
+}
+
 export function CollectionBrowser({
   route,
   epoch,
@@ -149,6 +162,7 @@ export function CollectionBrowser({
 }) {
   const collectionNameId = useId()
   const noteTitleId = useId()
+  const fileUrlId = useId()
   const inspectorId = useId()
   const active = useRef(false)
   const busy = useRef(false)
@@ -168,6 +182,7 @@ export function CollectionBrowser({
   const [notice, setNotice] = useState('')
   const [pending, setPending] = useState(false)
   const editorType = editor?.type
+  const hasFileUrl = !!editor?.fileUrl.trim()
   useLayoutEffect(() => {
     active.current = true
     return () => {
@@ -195,6 +210,12 @@ export function CollectionBrowser({
     setEditor(null)
     setOrganizeTo('')
     setArchiveOpen(false)
+  }
+
+  function cancelDraft() {
+    setEditor(null)
+    setNotice('')
+    setError('')
   }
 
   function acceptCatalog(next: Catalog) {
@@ -311,8 +332,34 @@ export function CollectionBrowser({
       )
       if (!result || !current()) return false
       if (!result.success) {
-        setError(failure(result.code))
+        setError(
+          action === 'import_file'
+            ? importFailure(result.code)
+            : failure(result.code),
+        )
         return false
+      }
+      if (action === 'import_file') {
+        if (
+          !editor ||
+          typeof result.markdown !== 'string' ||
+          !result.markdown
+        ) {
+          setError('Could not verify the attachment. Check BrainBro.')
+          return false
+        }
+        const body = editor.body
+          ? `${editor.body}\n\n${result.markdown}`
+          : result.markdown
+        if (body.length > 100000) {
+          setError(
+            'File imported. Shorten the note and import again to fit the link.',
+          )
+          return false
+        }
+        setEditor({ ...editor, body, fileUrl: '' })
+        setNotice('File imported into the draft. Save the note to keep it.')
+        return true
       }
       clearNotes()
       setCollectionName('')
@@ -338,6 +385,7 @@ export function CollectionBrowser({
       type: 'new',
       title: '',
       body: '',
+      fileUrl: '',
       destination: selected,
       operationId: crypto.randomUUID(),
       started: Date.now(),
@@ -350,6 +398,7 @@ export function CollectionBrowser({
       type: 'edit',
       title: detail.title,
       body: detail.body,
+      fileUrl: '',
       destination: '',
       operationId: '',
       started: 0,
@@ -385,7 +434,7 @@ export function CollectionBrowser({
 
   function saveNote(event: FormEvent<HTMLFormElement>) {
     event.preventDefault()
-    if (!editor?.title.trim()) return
+    if (!editor?.title.trim() || hasFileUrl) return
     switch (editor.type) {
       case 'new':
         saveNewNote(editor)
@@ -393,6 +442,11 @@ export function CollectionBrowser({
       case 'edit':
         saveExistingNote(editor)
     }
+  }
+
+  function importFile() {
+    const url = editor?.fileUrl.trim()
+    if (url) void mutate('import_file', { url })
   }
 
   async function open() {
@@ -515,7 +569,7 @@ export function CollectionBrowser({
             disabled={pending}
             onClick={() => {
               setDetail(null)
-              setEditor(null)
+              cancelDraft()
             }}
           >
             Close note
@@ -655,15 +709,61 @@ export function CollectionBrowser({
             }
           />
         </label>
+        {can('import_file') ? (
+          <details className="bb-notebook-disclosure">
+            <summary>Attach a file from a URL</summary>
+            <label htmlFor={fileUrlId}>File URL</label>
+            <div className="bb-notebook-controls">
+              <Input
+                id={fileUrlId}
+                type="url"
+                autoComplete="off"
+                maxLength={2048}
+                placeholder="https://example.com/report.pdf"
+                value={editor.fileUrl}
+                disabled={pending}
+                onChange={(event) =>
+                  setEditor({ ...editor, fileUrl: event.target.value })
+                }
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    importFile()
+                  }
+                }}
+              />
+              <Button
+                type="button"
+                variant="outline"
+                disabled={pending || !hasFileUrl}
+                onClick={importFile}
+              >
+                Import file
+              </Button>
+            </div>
+            <p className="bb-notebook-hint">
+              Use a public link without secrets. BrainBro downloads a copy when
+              you import. Save the note within 7 days to keep the file.
+            </p>
+          </details>
+        ) : null}
+        {hasFileUrl ? (
+          <p className="bb-notebook-hint">
+            Import or clear the file URL before saving.
+          </p>
+        ) : null}
         <div className="bb-notebook-actions">
-          <Button type="submit" disabled={pending || !editor.title.trim()}>
+          <Button
+            type="submit"
+            disabled={pending || !editor.title.trim() || hasFileUrl}
+          >
             Save note
           </Button>
           <Button
             type="button"
             variant="ghost"
             disabled={pending}
-            onClick={() => setEditor(null)}
+            onClick={cancelDraft}
           >
             Cancel
           </Button>

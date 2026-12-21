@@ -1,11 +1,16 @@
 """Explicit notebook operations, independent from automatic memory synchronization."""
 
+import re
+from ipaddress import ip_address
+from urllib.parse import urlsplit
+
 from .client import BrainBroError
 from .official import invalid, rows, uuid
 
 ACTIONS = {
     "create_collection": "create_collection",
     "create_note": "capture",
+    "import_file": "import_file",
     "edit_note": "edit_note",
     "organize_note": "organize",
     "archive_note": "archive",
@@ -29,6 +34,62 @@ def text(value, limit, *, blank=False, trim=False):
     if not isinstance(value, str) or len(value) > limit or (not blank and not value.strip()):
         raise NotebookError("invalid_arguments", "Check the text and its length.")
     return value.strip() if trim else value
+
+
+def _public_host(host):
+    # BrainBro resolves DNS and checks the actual peer, including redirects.
+    host = host.rstrip(".")
+    try:
+        address = ip_address(host)
+    except ValueError:
+        return "." in host and not host.endswith((".localhost", ".local"))
+    return address.is_global and not address.is_multicast
+
+
+def file_url(value):
+    url = text(value, 2048, trim=True)
+    try:
+        parsed = urlsplit(url)
+        host = parsed.hostname
+        if (
+            parsed.scheme not in ("http", "https")
+            or not host
+            or not _public_host(host)
+            or parsed.username is not None
+            or parsed.port == 0
+            or "#" in url
+            or "\\" in url
+            or not url.isprintable()
+            or any(char.isspace() for char in url)
+        ):
+            raise ValueError
+    except ValueError:
+        raise NotebookError(
+            "invalid_arguments", "Use a public HTTP(S) file URL without credentials or a fragment."
+        ) from None
+    return url
+
+
+def file_receipt(result, url):
+    """Accept only a single BrainBro attachment, never arbitrary server Markdown."""
+    file_id = uuid(result.get("id"))
+    src, kind = result.get("src"), result.get("kind")
+    filename = result.get("filename")
+    if (
+        result.get("source_url") != url
+        or kind not in ("image", "video", "audio", "file")
+        or not isinstance(src, str)
+        or not re.fullmatch(rf"attachments/{file_id}\.[a-z0-9]{{1,5}}", src)
+        or not isinstance(filename, str)
+        or not 1 <= len(filename) <= 255
+        or not filename.isprintable()
+    ):
+        raise invalid()
+    alt = "" if kind == "image" else re.sub(r"([\\\[\]])", r"\\\1", filename)
+    markdown = f"![{alt}]({src})"
+    if result.get("markdown") != markdown:
+        raise invalid()
+    return {"id": file_id, "kind": kind, "markdown": markdown}
 
 
 class NotebookManager:
@@ -116,6 +177,8 @@ class NotebookManager:
                 return self._collection_arguments(params, scope)
             case "create_note":
                 return self._capture_arguments(params, scope)
+            case "import_file":
+                return {"url": file_url(params.get("url"))}
             case "edit_note":
                 return self._edit_arguments(params, scope)
             case "organize_note":
@@ -194,6 +257,11 @@ class NotebookManager:
             raise NotebookError("recall_only", "This profile is set to recall only.")
         catalog = self.catalog()
         if not catalog["capabilities"][action]:
+            if action == "import_file":
+                raise NotebookError(
+                    "permission_denied",
+                    "File import requires BrainBro 1.4+ and Capture permission.",
+                )
             raise NotebookError("permission_denied", "BrainBro does not allow this action.")
         scope = {collection["id"] for collection in catalog["collections"]}
         arguments = self._arguments(action, params, scope)
@@ -206,4 +274,6 @@ class NotebookManager:
         self.check_current()
         result = self.client.call(ACTIONS[action], arguments)
         self.check_current()
+        if action == "import_file":
+            return file_receipt(result, arguments["url"])
         return {"id": self._receipt(action, result, arguments, scope)}

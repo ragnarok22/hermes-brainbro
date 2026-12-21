@@ -87,13 +87,17 @@ class OfficialAPI:
             )
         return roots[0]
 
-    def verify(self, *, for_write=False):
-        parents, names, _ = self._collections()
-        writable = WRITE <= names
+    def verified_collections(self):
+        parents, names, collections = self._collections()
         if self.root not in parents:
             raise BrainBroError(
                 "The default collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH
             )
+        return parents, names, collections
+
+    def verify(self, *, for_write=False):
+        parents, names, _ = self.verified_collections()
+        writable = WRITE <= names
         if not for_write:
             return frozenset(parents), writable
         # Managed mutations stay inside the default subtree, even when the
@@ -112,11 +116,7 @@ class OfficialAPI:
         return frozenset(scope), writable
 
     def catalog(self):
-        parents, names, collections = self._collections()
-        if self.root not in parents:
-            raise BrainBroError(
-                "The default collection is not accessible.", code=ErrorCode.COLLECTION_MISMATCH
-            )
+        parents, names, collections = self.verified_collections()
         result = []
         for collection in collections:
             key = uuid(collection["id"])

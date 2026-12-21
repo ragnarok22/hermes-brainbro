@@ -17,6 +17,7 @@ tools. The plugin does not upload full conversations, and `USER.md` stays local.
 **Requirements:** Hermes Agent **0.23.6+**, BrainBro **1.3.0+** and a Linux or
 macOS agent host. The plugin uses the official BrainBro MCP API and needs no
 additional Python runtime dependencies. CI tests Hermes **0.23.6** and **1.0.0**.
+Importing files from URLs requires BrainBro **1.4.0+**.
 
 ### Install the plugin
 
@@ -145,9 +146,27 @@ from BrainBro; recall-only mode does not change the token's server-side permissi
 | `brainbro_remember` | Queue a new fact for BrainBro. |
 | `brainbro_update` | Update a fact already managed by this profile, using the exact previous text. |
 | `brainbro_forget` | Archive a managed note if its content and sharing still permit it. |
+| `brainbro_import_file` | Ask BrainBro to download a file from a public URL and return its attachment Markdown. |
 
-The last three tools are available to primary agents in `read-write` mode.
+The last four tools are available to primary agents in `read-write` mode.
 A queued write is only confirmed once it syncs to BrainBro.
+
+### Attach a file
+
+With BrainBro 1.4.0+ and Capture permission, `brainbro_status` lists
+`import_file` in `features`. Ask Hermes to import a public file and save it
+with a fact. For example: “Import the PDF at `https://example.org/guide.pdf`
+and remember it as the project setup guide.”
+
+BrainBro downloads the file and stores its source URL. Use a direct HTTP(S)
+link without credentials, signed parameters or other secrets. Hermes sends
+the URL to BrainBro and never downloads the file itself.
+
+Importing alone leaves the file unattached. Include the returned `markdown`
+unchanged in one `brainbro_remember` or `brainbro_update` call, or save the
+draft in Desktop. BrainBro removes unused files after seven days. Imports
+are never queued or automatically retried. On 1.3.0, memory and notebook
+operations remain available without file import.
 
 ## Hermes Desktop
 
@@ -163,6 +182,7 @@ A queued write is only confirmed once it syncs to BrainBro.
 | Find a note | Open **Search** to search the agent's authorized collections. Use **Show more** to expand an excerpt. |
 | Browse the notebook | Open **Collections** and choose **Load collections** to select a collection. Use **Browse collection** or **Load statistics** to inspect it. |
 | Edit the notebook | In **Collections**, an agent in `read-write` mode with the required permissions can create subcollections and notes, edit Markdown, add notes to collections, or archive notes. |
+| Attach a file | In a new or existing note, expand **Attach a file from a URL**, enter the public link and choose **Import file**. Review the Markdown and choose **Save note**. |
 | Check the connection or queue | Open **Connection & sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** reads local state; **Inspect pending operations** shows operation metadata only. |
 | Retry a pending write | In read-write mode with a writable token, use **Retry sync** to confirm and attempt one queued operation. |
 
@@ -307,7 +327,7 @@ uv run --no-sync uv build --no-build-isolation
 
 Use `uv run ruff format .` to apply formatting. [CI](.github/workflows/ci.yml)
 checks Python 3.11–3.14, audits dependencies, and exercises real Hermes versions
-and the [pinned BrainBro v1.3.0 backend][brainbro-pin] with PostgreSQL.
+and the [pinned BrainBro v1.4.0 backend][brainbro-pin] with PostgreSQL.
 
 </details>
 
@@ -340,4 +360,4 @@ Actions publishes the release, Python distributions and `latest.yml`.
 
 [stable-release]: https://github.com/ragnarok22/hermes-brainbro/releases/latest
 [update-feed]: https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml
-[brainbro-pin]: https://github.com/TheBrainBro/brainbro/tree/599d3d03b97799c5a0d6b6b02ba6c6ce97dc9564
+[brainbro-pin]: https://github.com/TheBrainBro/brainbro/tree/adbf7472a9b22ea871fd2a0d688bc34a700621d5

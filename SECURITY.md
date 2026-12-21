@@ -33,8 +33,13 @@ and endpoints with private hostnames out of reports.
   read-write mode, a primary agent, and explicit server-side permission. Private local SQLite state stores
   queued facts and tombstones; protect and back it up with the profile. Local
   state loss requires reconciliation; archive is not permanent deletion.
-- HTTP is accepted only on loopback. Keep TLS verification enabled for remote
-  endpoints. The client does not follow redirects or use environment proxies.
+- MCP endpoints must use HTTPS except on loopback. Keep TLS verification enabled
+  for remote endpoints. The client does not follow redirects or use environment proxies.
+- File import sends a user-supplied HTTP(S) URL to the configured BrainBro
+  server, which fetches the file and retains its source URL. Only use public
+  links without secrets. Keep BrainBro's private IP blocking enabled. The
+  plugin validates the returned attachment Markdown and does not fetch or
+  execute the file. Treat filenames as untrusted data.
 - Recalled notes are untrusted. Hermes may send them to its model provider;
   review retention and sharing settings before enabling the plugin.
 - Desktop searches the selected agent's token-authorized collections over Hermes'

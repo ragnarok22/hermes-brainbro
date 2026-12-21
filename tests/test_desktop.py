@@ -219,7 +219,7 @@ def notebook(hermes, remote):
             },
         ]
     }
-    remote.tools.return_value = READ | WRITE | {"create_collection", "organize"}
+    remote.tools.return_value = READ | WRITE | {"create_collection", "organize", "import_file"}
     remote.return_value = catalog
     created = str(uuid4())
 
@@ -237,6 +237,16 @@ def notebook(hermes, remote):
             }
         if name == "create_collection":
             return {**args, "parent": args["parent_id"], "id": created}
+        if name == "import_file":
+            src = f"attachments/{created}.mp4"
+            return {
+                "id": created,
+                "kind": "video",
+                "filename": "demo [1].mp4",
+                "src": src,
+                "markdown": rf"![demo \[1\].mp4]({src})",
+                "source_url": args["url"],
+            }
         if name == "capture":
             return note(
                 remote,
@@ -316,6 +326,61 @@ def test_notebook_explicit_writes_and_receipts(desktop_rpc, notebook, remote, qu
     assert manage("archive_note", **item, confirm=True)["success"]
     remote.assert_called_with("archive", {"item_ids": [item["id"]]})
     assert queued_store.sync_status()["pending"] == 1
+
+
+def test_import_only_returns_a_draft_link_and_respects_server_capabilities(
+    desktop_rpc, notebook, remote, queued_store
+):
+    url = "https://files.example/demo%20%5B1%5D.mp4"
+    result = desktop_rpc("manage", action="import_file", url=url)
+    assert result == {
+        "success": True,
+        "id": notebook.created,
+        "kind": "video",
+        "markdown": rf"![demo \[1\].mp4](attachments/{notebook.created}.mp4)",
+    }
+    assert remote.call_args_list == [
+        call("list_collections", {}),
+        call("import_file", {"url": url}),
+    ]
+    assert queued_store.sync_status()["pending"] == 1
+    remote.reset_mock()
+    remote.tools.return_value = READ | WRITE | {"import_image"}
+    assert not desktop_rpc("collections")["capabilities"]["import_file"]
+    assert desktop_rpc("manage", action="import_file", url=url)["code"] == "permission_denied"
+    assert all(entry.args[0] == "list_collections" for entry in remote.call_args_list)
+
+
+@pytest.mark.parametrize(
+    "url",
+    [
+        "file:///private.txt",
+        "https://user:secret@files.example/file.pdf",
+        "https://files.example:99999/file",
+        "https://files.example/file\nname",
+        "http://127.0.0.1/file",
+        "http://localhost/file",
+    ],
+)
+def test_import_rejects_invalid_urls(desktop_rpc, notebook, remote, url):
+    result = desktop_rpc("manage", action="import_file", url=url)
+    assert result["code"] == "invalid_arguments" and url not in str(result)
+    remote.assert_called_once_with("list_collections", {})
+
+
+@pytest.mark.parametrize("field", ["id", "src", "markdown", "source_url"])
+def test_import_checks_the_attachment_and_never_passes_through_arbitrary_markdown(
+    desktop_rpc, notebook, remote, field
+):
+    def respond(name, args):
+        result = notebook.respond(name, args)
+        if name == "import_file":
+            result[field] = str(uuid4()) if field == "id" else "![private](https://other.example)"
+        return result
+
+    remote.side_effect = respond
+    result = desktop_rpc("manage", action="import_file", url="https://files.example/video.mp4")
+    assert result["code"] == "invalid_response" and "private" not in str(result)
 
 
 def test_notebook_rejects_untrusted_operations(desktop_rpc, notebook, remote, hermes):

@@ -423,6 +423,7 @@ test('discovers authorized collections and creates a note in the selected destin
   expect((selector as HTMLSelectElement).value).toBe('one')
   fireEvent.change(selector, { target: { value: 'two' } })
   fireEvent.click(screen.getByRole('button', { name: 'New note' }))
+  expect(screen.queryByText('Attach a file from a URL')).toBeNull()
   fireEvent.change(screen.getByLabelText('Note title'), {
     target: { value: 'Manual note' },
   })
@@ -451,6 +452,79 @@ test('discovers authorized collections and creates a note in the selected destin
     90000,
     { spawnPriority: 'foreground' },
   )
+})
+
+test('imports into a draft only on request and saves just the attachment Markdown', async () => {
+  const catalog = {
+    success: true,
+    collections: [
+      {
+        id: 'one',
+        name: 'Memory',
+        kind: 'resource',
+        parent: null,
+        item_count: 0,
+      },
+    ],
+    default_collection_id: 'one',
+    capabilities: { create_note: true, import_file: true },
+  }
+  const url = 'https://files.example/notes.pdf'
+  const id = '00000000-0000-0000-0000-000000000003'
+  const markdown = `![notes.pdf](attachments/${id}.pdf)`
+  host.requestProfile
+    .mockResolvedValueOnce(catalog)
+    .mockResolvedValueOnce({
+      success: false,
+      code: 'tool_refused',
+      error: 'private details',
+    })
+    .mockResolvedValueOnce({ success: true, id, markdown })
+    .mockResolvedValueOnce({ success: true, id: 'note' })
+    .mockResolvedValueOnce(catalog)
+  render(<App />)
+  await choose('Work server · Remote')
+  navigate('Collections')
+  fireEvent.click(screen.getByRole('button', { name: 'Load collections' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'New note' }))
+  fireEvent.change(screen.getByLabelText('Note title'), {
+    target: { value: 'Report' },
+  })
+  const body = screen.getByLabelText<HTMLTextAreaElement>(
+    'Note body (Markdown)',
+  )
+  fireEvent.change(body, { target: { value: 'Draft' } })
+  fireEvent.click(screen.getByText('Attach a file from a URL'))
+  const input = screen.getByLabelText<HTMLInputElement>('File URL')
+  fireEvent.change(input, { target: { value: url } })
+  expect(host.requestProfile).toHaveBeenCalledOnce()
+  fireEvent.keyDown(input, { key: 'Enter' })
+  await screen.findByText(/could not import the file/)
+  expect(screen.queryByText('private details')).toBeNull()
+  expect(body.value).toBe('Draft')
+  expect(input.value).toBe(url)
+  fireEvent.click(screen.getByRole('button', { name: 'Import file' }))
+  await screen.findByText(/File imported into the draft/)
+  expect(host.requestProfile).toHaveBeenCalledTimes(3)
+  expect(host.requestProfile).toHaveBeenLastCalledWith(
+    second,
+    'plugin.brainbro.desktop.manage',
+    { profile: 'beta', action: 'import_file', url },
+    90000,
+    { spawnPriority: 'foreground' },
+  )
+  expect(input.value).toBe('')
+  expect(body.value).toBe(`Draft\n\n${markdown}`)
+  fireEvent.click(screen.getByRole('button', { name: 'Save note' }))
+  await screen.findByText('Changes saved.')
+  expect(host.requestProfile.mock.calls[3]?.[2]).toEqual({
+    profile: 'beta',
+    action: 'create_note',
+    title: 'Report',
+    body: `Draft\n\n${markdown}`,
+    collection_id: 'one',
+    operation_id: expect.any(String),
+  })
 })
 
 test('loads a note for editing with its version and requires confirmation before archive', async () => {

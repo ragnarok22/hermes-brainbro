@@ -1,5 +1,13 @@
 # Changelog
 
+## Unreleased
+
+- Support BrainBro 1.4.0 file imports from public URLs through
+  `brainbro_import_file` and the Desktop note editor. Keep BrainBro 1.3.0
+  compatible for memory and notebook operations.
+- Verify file imports and attachment retention against the pinned BrainBro
+  1.4.0 backend with PostgreSQL.
+
 ## [0.2.0] — 2026-12-10
 
 - Support BrainBro as primary agent memory, keeping USER.md local and preserving

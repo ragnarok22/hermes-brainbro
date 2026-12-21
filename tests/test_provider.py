@@ -1,9 +1,11 @@
 import json
 from unittest.mock import Mock, patch
+from uuid import uuid4
 
 import pytest
 
-from brainbro_memory.client import BrainBroError
+from brainbro_memory.client import BrainBroClient, BrainBroError
+from brainbro_memory.official import READ, WRITE
 
 
 @pytest.fixture
@@ -72,14 +74,56 @@ def test_non_primary_cannot_write(hermes):
         assert "read-only" in prompt
         assert "brainbro_remember" not in prompt
         result = provider.handle_tool_call("brainbro_remember", {"text": "Uses uv"})
+        denied = provider.handle_tool_call("brainbro_import_file", {"url": "https://example.org/a"})
     assert "primary" in json.loads(result)["error"]
+    assert "primary" in json.loads(denied)["error"]
     store.return_value.remember.assert_not_called()
+
+
+def test_file_import_is_explicit_and_revalidates_the_profile(hermes, monkeypatch):
+    provider = hermes.provider.BrainBroMemoryProvider()
+    provider.initialize("session", agent_context="primary")
+    url = "https://files.example/photo.png"
+    args = {"url": url}
+    collection = {
+        "id": hermes.env["BRAINBRO_DEFAULT_COLLECTION_ID"],
+        "name": "Memory",
+        "kind": "resource",
+        "item_count": 0,
+    }
+    file_id = str(uuid4())
+    src = f"attachments/{file_id}.png"
+    receipt = {"id": file_id, "kind": "image", "markdown": f"![]({src})"}
+    tools = Mock(return_value=READ | WRITE)
+    remote = Mock(return_value={"collections": [collection]})
+    monkeypatch.setattr(BrainBroClient, "tools", tools)
+    monkeypatch.setattr(BrainBroClient, "call", remote)
+    error = provider.handle_tool_call("brainbro_import_file", args)
+    assert "1.4" in json.loads(error)["error"] and url not in error
+
+    tools.return_value = READ | WRITE | {"import_file"}
+    remote.side_effect = [
+        remote.return_value,
+        {**receipt, "src": src, "filename": "photo.png", "source_url": url},
+    ]
+    imported = json.loads(provider.handle_tool_call("brainbro_import_file", args))
+    assert imported == {**receipt, "note_saved": False}
+    remote.assert_called_with("import_file", args)
+
+    def rotate(name, params):
+        hermes.env["BRAINBRO_API_TOKEN"] = "rotated"
+        return remote.return_value
+
+    remote.reset_mock()
+    remote.side_effect = rotate
+    assert "error" in json.loads(provider.handle_tool_call("brainbro_import_file", args))
+    remote.assert_called_once_with("list_collections", {})
 
 
 def test_tools_and_lifecycle(hermes, initialized):
     provider, store = initialized
     other = hermes.provider.BrainBroMemoryProvider()
-    assert len(other.get_tool_schemas()) == 5
+    assert len(other.get_tool_schemas()) == 6
     assert next(entry for entry in other.get_config_schema() if entry["key"] == "api_token")[
         "secret"
     ]
@@ -217,7 +261,12 @@ def test_readonly_and_failed_local_mutation(hermes):
         }
         prompt = provider.system_prompt_block()
         assert "read-only" in prompt and "untrusted" in prompt
-        for name in ("brainbro_remember", "brainbro_update", "brainbro_forget"):
+        for name in (
+            "brainbro_remember",
+            "brainbro_update",
+            "brainbro_forget",
+            "brainbro_import_file",
+        ):
             assert name not in prompt
             result = provider.handle_tool_call(name, {"text": "uv"})
             assert "read-write" in json.loads(result)["error"]

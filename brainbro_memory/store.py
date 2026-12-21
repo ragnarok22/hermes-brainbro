@@ -5,7 +5,7 @@ import time
 from urllib.parse import urlsplit, urlunsplit
 
 from .client import BrainBroError, ErrorCode
-from .official import OfficialAPI, conflict, invalid, rows, uuid
+from .official import WRITE, OfficialAPI, conflict, invalid, rows, uuid
 from .outbox import Outbox, fact_key, fingerprint, reconciliation
 
 logger = logging.getLogger(__name__)
@@ -87,7 +87,7 @@ class MemoryStore:
         local["collection_id"] = self.settings.collection_id
         start = time.monotonic()
         try:
-            _, writable = self.api.verify()
+            _, names, _ = self.api.verified_collections()
         except BrainBroError as exc:
             # Scope/capability errors occur after an authenticated response.
             return {
@@ -115,6 +115,10 @@ class MemoryStore:
                     exc.code, "BrainBro could not verify scoped memory access."
                 ),
             }
+        writable = WRITE <= names
+        features = ["browse", "detail", "stats"]
+        if self.writable and "import_file" in names:
+            features.append("import_file")
         return {
             **local,
             "connected": True,
@@ -128,7 +132,7 @@ class MemoryStore:
                 and local["last_sync_error"] != ErrorCode.RECONCILIATION_REQUIRED.value
                 and (not self.writable or writable)
             ),
-            "features": ["browse", "detail", "stats"],
+            "features": features,
             "latency_ms": round((time.monotonic() - start) * 1000),
         }
 
@@ -375,7 +379,7 @@ class MemoryStore:
         if kind != "archive" or self._version(item) != plan["version"]:
             raise conflict()
         result = self.client.call("archive", {"item_ids": [item_id]})
-        # BrainBro 1.3.0 acknowledges archival with IDs because the scoped
+        # BrainBro acknowledges archival with IDs because the scoped
         # connection can no longer read archived items. Never treat an empty
         # or unrelated receipt (or the older items response) as success.
         if "archived" not in result:

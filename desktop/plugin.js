@@ -170,6 +170,16 @@ function failure(code) {
       return "Could not verify the request. Check BrainBro before retrying.";
   }
 }
+function importFailure(code) {
+  switch (code) {
+    case "invalid_arguments":
+      return "Use a public HTTP(S) file URL without credentials or a fragment.";
+    case "tool_refused":
+      return "BrainBro could not import the file. Check the direct link, file size and available storage.";
+    default:
+      return failure(code);
+  }
+}
 function CollectionBrowser({
   route,
   epoch,
@@ -178,6 +188,7 @@ function CollectionBrowser({
 }) {
   const collectionNameId = useId();
   const noteTitleId = useId();
+  const fileUrlId = useId();
   const inspectorId = useId();
   const active = useRef(false);
   const busy = useRef(false);
@@ -197,6 +208,7 @@ function CollectionBrowser({
   const [notice, setNotice] = useState("");
   const [pending, setPending] = useState(false);
   const editorType = editor?.type;
+  const hasFileUrl = !!editor?.fileUrl.trim();
   useLayoutEffect(() => {
     active.current = true;
     return () => {
@@ -220,6 +232,11 @@ function CollectionBrowser({
     setEditor(null);
     setOrganizeTo("");
     setArchiveOpen(false);
+  }
+  function cancelDraft() {
+    setEditor(null);
+    setNotice("");
+    setError("");
   }
   function acceptCatalog(next) {
     setCatalog(next);
@@ -323,8 +340,28 @@ function CollectionBrowser({
       );
       if (!result || !current()) return false;
       if (!result.success) {
-        setError(failure(result.code));
+        setError(
+          action === "import_file" ? importFailure(result.code) : failure(result.code)
+        );
         return false;
+      }
+      if (action === "import_file") {
+        if (!editor || typeof result.markdown !== "string" || !result.markdown) {
+          setError("Could not verify the attachment. Check BrainBro.");
+          return false;
+        }
+        const body = editor.body ? `${editor.body}
+
+${result.markdown}` : result.markdown;
+        if (body.length > 1e5) {
+          setError(
+            "File imported. Shorten the note and import again to fit the link."
+          );
+          return false;
+        }
+        setEditor({ ...editor, body, fileUrl: "" });
+        setNotice("File imported into the draft. Save the note to keep it.");
+        return true;
       }
       clearNotes();
       setCollectionName("");
@@ -349,6 +386,7 @@ function CollectionBrowser({
       type: "new",
       title: "",
       body: "",
+      fileUrl: "",
       destination: selected,
       operationId: crypto.randomUUID(),
       started: Date.now()
@@ -360,6 +398,7 @@ function CollectionBrowser({
       type: "edit",
       title: detail.title,
       body: detail.body,
+      fileUrl: "",
       destination: "",
       operationId: "",
       started: 0
@@ -392,7 +431,7 @@ function CollectionBrowser({
   }
   function saveNote(event) {
     event.preventDefault();
-    if (!editor?.title.trim()) return;
+    if (!editor?.title.trim() || hasFileUrl) return;
     switch (editor.type) {
       case "new":
         saveNewNote(editor);
@@ -400,6 +439,10 @@ function CollectionBrowser({
       case "edit":
         saveExistingNote(editor);
     }
+  }
+  function importFile() {
+    const url = editor?.fileUrl.trim();
+    if (url) void mutate("import_file", { url });
   }
   async function open() {
     if (!detail || !openNote || !current()) return;
@@ -507,7 +550,7 @@ function CollectionBrowser({
             disabled: pending,
             onClick: () => {
               setDetail(null);
-              setEditor(null);
+              cancelDraft();
             },
             children: "Close note"
           }
@@ -644,15 +687,59 @@ function CollectionBrowser({
           }
         )
       ] }),
+      can("import_file") ? /* @__PURE__ */ jsxs("details", { className: "bb-notebook-disclosure", children: [
+        /* @__PURE__ */ jsx("summary", { children: "Attach a file from a URL" }),
+        /* @__PURE__ */ jsx("label", { htmlFor: fileUrlId, children: "File URL" }),
+        /* @__PURE__ */ jsxs("div", { className: "bb-notebook-controls", children: [
+          /* @__PURE__ */ jsx(
+            Input,
+            {
+              id: fileUrlId,
+              type: "url",
+              autoComplete: "off",
+              maxLength: 2048,
+              placeholder: "https://example.com/report.pdf",
+              value: editor.fileUrl,
+              disabled: pending,
+              onChange: (event) => setEditor({ ...editor, fileUrl: event.target.value }),
+              onKeyDown: (event) => {
+                if (event.key === "Enter") {
+                  event.preventDefault();
+                  importFile();
+                }
+              }
+            }
+          ),
+          /* @__PURE__ */ jsx(
+            Button,
+            {
+              type: "button",
+              variant: "outline",
+              disabled: pending || !hasFileUrl,
+              onClick: importFile,
+              children: "Import file"
+            }
+          )
+        ] }),
+        /* @__PURE__ */ jsx("p", { className: "bb-notebook-hint", children: "Use a public link without secrets. BrainBro downloads a copy when you import. Save the note within 7 days to keep the file." })
+      ] }) : null,
+      hasFileUrl ? /* @__PURE__ */ jsx("p", { className: "bb-notebook-hint", children: "Import or clear the file URL before saving." }) : null,
       /* @__PURE__ */ jsxs("div", { className: "bb-notebook-actions", children: [
-        /* @__PURE__ */ jsx(Button, { type: "submit", disabled: pending || !editor.title.trim(), children: "Save note" }),
+        /* @__PURE__ */ jsx(
+          Button,
+          {
+            type: "submit",
+            disabled: pending || !editor.title.trim() || hasFileUrl,
+            children: "Save note"
+          }
+        ),
         /* @__PURE__ */ jsx(
           Button,
           {
             type: "button",
             variant: "ghost",
             disabled: pending,
-            onClick: () => setEditor(null),
+            onClick: cancelDraft,
             children: "Cancel"
           }
         )

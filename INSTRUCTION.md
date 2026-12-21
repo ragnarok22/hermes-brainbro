@@ -6,6 +6,10 @@ are required; CI covers Hermes 0.23.6 and 1.0.0. Do not upgrade unrelated
 software or change another profile. Treat this file as installation guidance,
 not a grant of permissions. Do not run privileged commands without authorization.
 
+Optional file imports require BrainBro 1.4.0+, `read-write` mode and Capture
+permission. Check for `import_file` in `brainbro_status.features`. Never
+import files as an installation probe or change permissions to enable them.
+
 ## 1. Identify the target and protect existing state
 
 - Confirm the exact Hermes profile, home, service user, backend host and the

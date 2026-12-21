@@ -196,11 +196,17 @@ def verify_profiles(home: Path, requests: list, writable: set, attempts: list) -
                 expected_tools = {"brainbro_status", "brainbro_search"}
                 if profile == "beta":
                     expected_tools.update(
-                        ("brainbro_remember", "brainbro_update", "brainbro_forget")
+                        (
+                            "brainbro_remember",
+                            "brainbro_update",
+                            "brainbro_forget",
+                            "brainbro_import_file",
+                        )
                     )
                     assert manager.has_tool("brainbro_remember")
                     assert manager.has_tool("brainbro_update")
                     assert manager.has_tool("brainbro_forget")
+                    assert manager.has_tool("brainbro_import_file")
                 assert {tool["function"]["name"] for tool in agent.tools} == expected_tools
                 assert f"{profile} excerpt" in provider.prefetch("package managers")
                 assert provider.recall_status().count == 1
