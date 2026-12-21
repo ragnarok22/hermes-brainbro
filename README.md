@@ -262,6 +262,7 @@ numbered label.
   **Add to collection** keeps existing memberships. Scoped tokens cannot create
   roots or modify public notes or notes shared outside their scope.
 - The collection count includes other item types and locally suppressed items.
+  Selecting a collection expands its path and keeps other branches as you left them.
   Pages show notes only and may contain fewer results than the count suggests.
   **Open in BrainBro** uses your usual web session on the configured server.
 - Manual edits affect BrainBro directly. If a managed note changes, automatic

@@ -21,6 +21,18 @@ function indexCollections(collections: Collection[]) {
   return { byId, children }
 }
 
+function ancestors(byId: Map<string, Collection>, id: string) {
+  const path: Collection[] = []
+  const seen = new Set<string>()
+  let current = byId.get(id)
+  while (current && !seen.has(current.id)) {
+    seen.add(current.id)
+    path.push(current)
+    current = current.parent ? byId.get(current.parent) : undefined
+  }
+  return path.reverse()
+}
+
 export function CollectionTree({
   collections,
   selected,
@@ -38,16 +50,10 @@ export function CollectionTree({
     () => indexCollections(collections),
     [collections],
   )
-  const path: Collection[] = []
-  const seen = new Set<string>()
-  let current = byId.get(selected)
-  while (current && !seen.has(current.id)) {
-    seen.add(current.id)
-    path.push(current)
-    current = current.parent ? byId.get(current.parent) : undefined
-  }
-  path.reverse()
-  const [expanded, setExpanded] = useState(() => seen)
+  const path = ancestors(byId, selected)
+  const [expanded, setExpanded] = useState(
+    () => new Set(path.map((item) => item.id)),
+  )
   function toggle(id: string) {
     setExpanded((previous) => {
       const next = new Set(previous)
@@ -58,7 +64,8 @@ export function CollectionTree({
   }
 
   function choose(id: string) {
-    setExpanded((previous) => new Set([...previous, ...seen, id]))
+    const destination = ancestors(byId, id).map((item) => item.id)
+    setExpanded((previous) => new Set([...previous, ...destination]))
     select(id)
   }
 

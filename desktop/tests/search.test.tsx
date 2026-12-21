@@ -438,6 +438,42 @@ test('hides retry when a capture has expired even on a writable server', async (
   expect(screen.queryByRole('button', { name: 'Retry sync' })).toBeNull()
 })
 
+test('keeps unrelated branches collapsed across navigation between collection roots', async () => {
+  const row = (id: string, parent: string | null) => ({
+    id,
+    parent,
+    name: id,
+    kind: 'resource',
+    item_count: 0,
+  })
+  host.requestProfile
+    .mockResolvedValueOnce({
+      success: true,
+      collections: [
+        row('Home', null),
+        row('Travel', 'Home'),
+        row('Spain', 'Travel'),
+        row('Work', null),
+      ],
+      default_collection_id: 'Spain',
+      capabilities: {},
+    })
+    .mockResolvedValue({ success: true, items: [], next_offset: null })
+  render(<App />)
+  await choose('This device')
+  navigate('Collections')
+  fireEvent.click(screen.getByRole('button', { name: 'Load collections' }))
+  const tree = within(await screen.findByLabelText('Collection hierarchy'))
+  expect(tree.getByText('Spain')).toBeTruthy()
+  fireEvent.click(tree.getByRole('button', { name: 'Collapse Home' }))
+  fireEvent.click(tree.getByRole('button', { name: 'Work 0' }))
+  await screen.findByText('No visible notes on this page.')
+  expect(tree.queryByText('Travel')).toBeNull()
+  expect(
+    within(screen.getByLabelText('Collection path')).getByText('Work'),
+  ).toBeTruthy()
+})
+
 test('discovers authorized collections and creates a note in the selected destination', async () => {
   const catalog = {
     success: true,
