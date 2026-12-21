@@ -590,6 +590,85 @@ test('imports into a draft only on request and saves just the attachment Markdow
   })
 })
 
+test('loads revision pages on demand and compares the selected revision in the active profile', async () => {
+  const note = {
+    id: 'note',
+    title: 'Today',
+    body: 'New body',
+    history_available: true,
+    truncated: false,
+  }
+  const latest = {
+    id: 'latest',
+    title: 'Today',
+    saved_at: '2026-12-21T09:00:00Z',
+    by: 'user',
+    via: 'web',
+  }
+  const earlier = {
+    ...latest,
+    id: 'earlier',
+    title: 'First draft',
+    by: 'Writer',
+    via: 'mcp',
+  }
+  host.requestProfile
+    .mockResolvedValueOnce({ success: true, items: [note], next_offset: null })
+    .mockResolvedValueOnce({ success: true, ...note })
+    .mockResolvedValueOnce({
+      success: true,
+      revisions: [latest],
+      total: 6,
+      next_offset: 5,
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      revisions: [earlier],
+      total: 6,
+      next_offset: null,
+    })
+    .mockResolvedValueOnce({
+      success: true,
+      ...earlier,
+      note_id: note.id,
+      body: 'Old body',
+      truncated: false,
+    })
+    .mockResolvedValueOnce({
+      success: false,
+      code: 'access_denied',
+      error: 'private backend text',
+    })
+  render(<App />)
+  await choose('This device')
+  navigate('Collections')
+  fireEvent.click(screen.getByRole('button', { name: 'Browse collection' }))
+  fireEvent.click(await screen.findByRole('button', { name: 'Read full note' }))
+  const history = within(await screen.findByLabelText('Note history'))
+  expect(host.requestProfile).toHaveBeenCalledTimes(2)
+  fireEvent.click(history.getByText('View history'))
+  fireEvent.click(await history.findByText('Older revisions'))
+  fireEvent.click(await history.findByText(/Writer via mcp/))
+  const comparison = within(await history.findByLabelText('Compare versions'))
+  expect(comparison.getByText('Old body')).toBeTruthy()
+  expect(comparison.getByText('New body')).toBeTruthy()
+  expect(host.requestProfile.mock.calls[3]?.[2]).toEqual({
+    id: 'note',
+    profile: 'alpha',
+    offset: 5,
+    limit: 5,
+  })
+  expect(host.requestProfile.mock.calls[4]?.[2]).toEqual({
+    id: 'note',
+    profile: 'alpha',
+    revision_id: 'earlier',
+  })
+  fireEvent.click(history.getByText('Newer revisions'))
+  await history.findByRole('alert')
+  expect(screen.queryByText('Old body')).toBeNull()
+  expect(screen.queryByText('private backend text')).toBeNull()
+})
+
 test('loads a note for editing with its version and requires confirmation before archive', async () => {
   const id = '00000000-0000-0000-0000-000000000001'
   const catalog = {

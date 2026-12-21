@@ -9,6 +9,7 @@ import {
 import { type FormEvent, useId, useRef, useState } from 'react'
 import { type Collection, CollectionTree } from './collection-tree'
 import { describeError } from './errors'
+import { History } from './history'
 import { useLayoutEffect } from './react-hooks'
 import { requestAgent } from './rpc'
 
@@ -18,6 +19,7 @@ type Detail = Note & {
   version: string | null
   collections: string[]
   editable: boolean
+  history_available?: boolean
 }
 type Action =
   | 'create_collection'
@@ -628,6 +630,14 @@ export function CollectionBrowser({
           </Button>
         </div>
         {renderNoteActions()}
+        {detail.history_available ? (
+          <History
+            key={detail.id}
+            note={detail}
+            route={route}
+            current={current}
+          />
+        ) : null}
       </article>
     )
   }

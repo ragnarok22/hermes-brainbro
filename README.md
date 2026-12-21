@@ -17,7 +17,7 @@ tools. The plugin does not upload full conversations, and `USER.md` stays local.
 **Requirements:** Hermes Agent **0.23.6+**, BrainBro **1.3.0+** and a Linux or
 macOS agent host. The plugin uses the official BrainBro MCP API and needs no
 additional Python runtime dependencies. CI tests Hermes **1.0.0**.
-Importing files from URLs requires BrainBro **1.4.0+**.
+OAuth, note history and importing files from URLs require BrainBro **1.4.0+**.
 
 ### Install the plugin
 
@@ -188,6 +188,7 @@ note there with the meeting agenda.”
 | --- | --- |
 | `brainbro_list_collections` | Discover authorized collections, parents, counts and available actions. |
 | `brainbro_list_notes` / `brainbro_get_note` | Browse one collection or read a note and its current version. |
+| `brainbro_list_revisions` / `brainbro_get_revision` | Review a visible note's history or read a saved version by note and revision ID (BrainBro 1.4.0+). |
 | `brainbro_create_collection` / `brainbro_create_note` | Create a subcollection or a Markdown note at a chosen destination. |
 | `brainbro_edit_note` / `brainbro_organize_note` | Edit a versioned note or add another collection membership. |
 | `brainbro_archive_note` | Archive a versioned note with explicit confirmation. |
@@ -234,6 +235,7 @@ operations remain available without file import.
 | --- | --- |
 | Find a note | Open **Search** to search the agent's authorized collections. Use **Show more** to expand an excerpt. |
 | Browse the notebook | Open **Collections → Load collections**. Expand a branch and select a collection to browse its notes. Use the path above the tree to return to an ancestor. |
+| Compare revisions | Choose **Read full note → View history**. Select a saved version to compare it with the note as opened. History is read-only; use **Open in BrainBro** to restore a revision. |
 | Edit the notebook | In **Collections**, an agent in `read-write` mode with the required permissions can create subcollections and notes, edit Markdown, add notes to collections, or archive notes. |
 | Attach a file | In a new or existing note, expand **Attach a file from a URL**, enter the public link and choose **Import file**. Review the Markdown and choose **Save note**. |
 | Check the connection or queue | Open **Connection & sync** in the panel or **Settings → Plugins → BrainBro**. **Refresh queue** shows the first pending change. **Inspect pending operations** lists IDs, age, sync attempts and any retry restrictions. |
