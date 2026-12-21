@@ -92,6 +92,7 @@ class MemoryStore:
 
     def status(self):
         local = self.sync_status()
+        local["auth"] = self.settings.auth
         local["collection_id"] = self.settings.collection_id
         start = time.monotonic()
         try:
@@ -108,6 +109,7 @@ class MemoryStore:
                 }.get(exc.code, True),
                 "authenticated": {
                     ErrorCode.AUTHENTICATION_REJECTED: False,
+                    ErrorCode.OAUTH_REQUIRED: False,
                     ErrorCode.TOOL_REFUSED: True,
                     ErrorCode.COLLECTION_MISMATCH: True,
                     ErrorCode.UNSCOPED_CREDENTIAL: True,

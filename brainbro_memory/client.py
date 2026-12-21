@@ -37,6 +37,7 @@ class ErrorCode(StrEnum):
     TIMEOUT = "timeout"
     RATE_LIMITED = "rate_limited"
     AUTHENTICATION_REJECTED = "authentication_rejected"
+    OAUTH_REQUIRED = "oauth_required"
     ACCESS_DENIED = "access_denied"
     SERVER_ERROR = "server_error"
     HTTP_ERROR = "http_error"
@@ -59,6 +60,7 @@ ERROR_MESSAGES = {
     ErrorCode.TIMEOUT: "BrainBro timed out. Check the connection and request timeout.",
     ErrorCode.RATE_LIMITED: "BrainBro is rate limiting requests. Wait before retrying.",
     ErrorCode.AUTHENTICATION_REJECTED: "BrainBro rejected the token. Check this profile’s saved token.",
+    ErrorCode.OAUTH_REQUIRED: "BrainBro authorization expired or was revoked. Reconnect on the agent host.",
     ErrorCode.ACCESS_DENIED: "Access denied. Check the token’s collection access and permissions.",
     ErrorCode.SERVER_ERROR: "BrainBro reported a server error. Check server health before retrying.",
     ErrorCode.HTTP_ERROR: "Check the MCP endpoint path and reverse proxy configuration.",
@@ -115,8 +117,24 @@ class BrainBroClient:
         self._init_lock = threading.Lock()
 
     def _post(self, message, *, notification=False, timeout=None):
+        oauth = self.settings.oauth
+        token = self.settings.token
+        if self.settings.auth == "oauth":
+            if oauth is None or oauth.url != self.settings.url:
+                raise BrainBroError("Missing OAuth session.", code=ErrorCode.OAUTH_REQUIRED)
+            token = oauth.bearer(self.settings.timeout)
+        try:
+            return self._send(message, token, notification, timeout)
+        except BrainBroError as error:
+            # A 401 is rejected before MCP dispatch. Never retry an uncertain write.
+            if not oauth or error.http_status != 401:
+                raise
+            token = oauth.bearer(self.settings.timeout, rejected=token)
+            return self._send(message, token, notification, timeout)
+
+    def _send(self, message, token, notification, timeout):
         headers = {
-            "Authorization": f"Bearer {self.settings.token}",
+            "Authorization": f"Bearer {token}",
             "Content-Type": "application/json",
             "Accept": "application/json, text/event-stream",
         }

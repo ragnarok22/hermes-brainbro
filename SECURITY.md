@@ -14,12 +14,19 @@ and endpoints with private hostnames out of reports.
 
 ## Security boundaries
 
-- The endpoint, token, default collection (if set) and other settings must be
+- The endpoint, personal token, default collection (if set) and other settings must be
   literal values in the active profile's own `.env`. Shared symlinks, secret overlays and
   process-environment fallback are rejected. An initialized provider cannot
   read or write on behalf of a different profile. A running provider stops
   issuing requests if its settings change; a new session loads the new values.
-- Use a collection-scoped MCP-only token limited to the intended collections.
+- OAuth uses a public client, PKCE S256, a loopback callback, and same-origin
+  discovery. Only an operator on the host can sign in or revoke. Protect
+  `brainbro-memory/oauth.json` (0600): it holds both rotating tokens in
+  plaintext. Do not copy it between profiles or restore stale tokens. Refresh
+  preserves the local grant ID used for retries; a new login changes it.
+  If a rotation response is lost, disconnect in BrainBro settings before
+  logging out locally and signing in again.
+- Use a collection-scoped MCP-only connection limited to the intended collections.
   The server enforces collection reach and rejects ordinary REST for restricted tokens.
   Search spans the token's authorized collections, but automatic capture targets
   the saved default and managed mutations stay within its subtree. The plugin

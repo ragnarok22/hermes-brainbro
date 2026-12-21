@@ -22,8 +22,9 @@ provides_tools:
   - brainbro_import_file
 requires_env:
   - BRAINBRO_MCP_URL
-  - BRAINBRO_API_TOKEN
 optional_env:
+  - BRAINBRO_AUTH
+  - BRAINBRO_API_TOKEN
   - BRAINBRO_DEFAULT_COLLECTION_ID
   - BRAINBRO_MODE
   - BRAINBRO_TIMEOUT

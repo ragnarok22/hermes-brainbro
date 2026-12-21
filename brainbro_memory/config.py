@@ -1,8 +1,12 @@
 """Configuration is resolved inside the active Hermes profile."""
 
 from dataclasses import dataclass, field
+from typing import TYPE_CHECKING
 from urllib.parse import urlsplit
 from uuid import UUID
+
+if TYPE_CHECKING:
+    from .oauth import OAuthSession
 
 
 class SettingsError(ValueError):
@@ -19,16 +23,33 @@ class Settings:
     mode: str = "recall-only"
     min_score: float = 0.5
     import_timeout: float = 30.0
+    auth: str = "token"
+    oauth: "OAuthSession | None" = field(default=None, repr=False)
+
+    @property
+    def credential(self):
+        # Preserve existing token fingerprints and separate OAuth grants from
+        # access keys, which rotate within a single idempotency namespace.
+        if self.auth == "oauth":
+            if self.oauth is None:
+                raise SettingsError("Sign in to BrainBro for this profile.")
+            return "oauth\n" + self.oauth.grant
+        return self.token
 
     @classmethod
     def from_reader(cls, read):
         url = (read("BRAINBRO_MCP_URL") or "").strip()
         token = (read("BRAINBRO_API_TOKEN") or "").strip()
         collection = (read("BRAINBRO_DEFAULT_COLLECTION_ID") or "").strip()
-        if not url or not token:
+        auth = (read("BRAINBRO_AUTH") or "token").strip()
+        if auth not in {"token", "oauth"}:
+            raise SettingsError("Choose token or oauth for BrainBro authentication.")
+        if not url or (auth == "token" and not token):
             raise SettingsError(
                 "Configure BRAINBRO_MCP_URL and BRAINBRO_API_TOKEN in the profile's .env."
             )
+        if "\n" in url or "\r" in url:
+            raise SettingsError("Use a single-line MCP endpoint.")
         try:
             parsed = urlsplit(url)
             _ = parsed.port  # Validate an explicit port before the client uses it.
@@ -42,6 +63,9 @@ class Settings:
             or parsed.query
             or parsed.fragment
             or not parsed.path
+            or "\\" in url
+            or any(char.isspace() or not char.isprintable() for char in url)
+            or (auth == "oauth" and parsed.path not in ("/api/mcp", "/api/mcp/"))
             or (parsed.scheme != "https" and not (parsed.scheme == "http" and loopback))
         ):
             raise SettingsError("Use an HTTPS MCP endpoint (HTTP is allowed only on loopback).")
@@ -75,7 +99,7 @@ class Settings:
             collection_id = str(UUID(collection)) if collection else ""
         except ValueError:
             raise SettingsError("Invalid BrainBro collection UUID.") from None
-        return cls(url, token, collection_id, timeout, limit, mode, min_score, import_timeout)
+        return cls(url, token, collection_id, timeout, limit, mode, min_score, import_timeout, auth)
 
 
 def schema():
@@ -93,11 +117,17 @@ def schema():
             "required": True,
         },
         {
+            "key": "auth",
+            "description": "Authentication: token or oauth (sign in on the agent host)",
+            "env_var": "BRAINBRO_AUTH",
+            "default": "token",
+        },
+        {
             "key": "api_token",
             "description": "Collection-scoped MCP-only BrainBro token",
             "env_var": "BRAINBRO_API_TOKEN",
             "secret": True,
-            "required": True,
+            "required": False,
         },
         {
             "key": "default_collection_id",

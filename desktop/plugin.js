@@ -102,6 +102,7 @@ var messages = {
   timeout: "BrainBro timed out. Check the connection and request timeout.",
   rate_limited: "BrainBro is rate limiting requests. Wait before retrying.",
   authentication_rejected: "BrainBro rejected the token. Check the saved token in this agent\u2019s Memory settings.",
+  oauth_required: "BrainBro authorization expired or was revoked. Reconnect on the agent host.",
   access_denied: "Check that the token has access to this collection.",
   server_error: "Check BrainBro server health before retrying.",
   http_error: "Check the MCP endpoint path and reverse proxy configuration.",
@@ -1235,6 +1236,10 @@ function DiagnosticSummary({
       /* @__PURE__ */ jsx2("dt", { children: "Connection" }),
       /* @__PURE__ */ jsx2("dd", { children: connectionLabel })
     ] }),
+    connection?.auth ? /* @__PURE__ */ jsxs2("div", { children: [
+      /* @__PURE__ */ jsx2("dt", { children: "Authentication" }),
+      /* @__PURE__ */ jsx2("dd", { children: connection.auth === "oauth" ? "OAuth" : "Personal token" })
+    ] }) : null,
     connection?.latency_ms != null ? /* @__PURE__ */ jsxs2("div", { children: [
       /* @__PURE__ */ jsx2("dt", { children: "Connection latency" }),
       /* @__PURE__ */ jsxs2("dd", { children: [

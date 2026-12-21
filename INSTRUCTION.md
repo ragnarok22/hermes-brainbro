@@ -58,7 +58,12 @@ install Desktop separately on its host when the user asks for it.
 ## 3. Configure the profile without exposing credentials
 
 Reuse the intended profile's existing valid BrainBro settings when possible.
-Only the endpoint and scoped personal token are required. Use the profile's
+For OAuth on BrainBro 1.4.0+, save `BRAINBRO_AUTH=oauth` and the MCP endpoint.
+Have the user complete [browser sign-in](README.md#sign-in-with-oauth) on
+the agent host. Never request the callback URL in chat. Preserve the existing
+connection while writes await reconciliation.
+
+For personal token authentication, use the profile's
 own private `.env` (mode 0600), preserving unrelated assignments. The token
 must be restricted to the intended collections, not the whole account. Do not
 put it in chat, source control, command arguments, logs or process listings.

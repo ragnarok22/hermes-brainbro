@@ -19,6 +19,7 @@ type SyncStatus = {
 }
 
 type ConnectionStatus = SyncStatus & {
+  auth?: 'token' | 'oauth'
   connected: boolean
   reachable: boolean | null
   authenticated: boolean | null
@@ -344,6 +345,12 @@ function DiagnosticSummary({
         <dt>Connection</dt>
         <dd>{connectionLabel}</dd>
       </div>
+      {connection?.auth ? (
+        <div>
+          <dt>Authentication</dt>
+          <dd>{connection.auth === 'oauth' ? 'OAuth' : 'Personal token'}</dd>
+        </div>
+      ) : null}
       {connection?.latency_ms != null ? (
         <div>
           <dt>Connection latency</dt>

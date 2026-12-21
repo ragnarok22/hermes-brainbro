@@ -95,7 +95,7 @@ class Outbox:
             )
         scope = fingerprint(settings.url + "\n" + settings.collection_id)
         # Offline recovery deliberately opens the queue without a credential.
-        token = getattr(settings, "token", None)
+        token = getattr(settings, "credential", None)
         self._credential = fingerprint("credential\n" + token) if token else None
         self.path = directory / (scope + ".sqlite3")
         self.lock_path = directory / (scope + ".lock")
@@ -369,7 +369,7 @@ class Outbox:
         path = self.path.parent / "manual-captures.db"
         os.close(open_private(path))
         operation = arguments["idempotency_key"]
-        credential = fingerprint(json.dumps([settings.url, settings.token]))
+        credential = fingerprint(json.dumps([settings.url, settings.credential]))
         payload = fingerprint(json.dumps(arguments, sort_keys=True))
         with self.transaction(path=path) as db:
             db.execute(

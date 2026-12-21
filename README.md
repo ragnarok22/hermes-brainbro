@@ -54,6 +54,8 @@ memory-provider entry point.
 
 ### Set up a profile
 
+Choose a personal token (default) or [OAuth](#sign-in-with-oauth) for each profile.
+
 1. In BrainBro, go to **Settings → Personal tokens** and create a token
    restricted to the collections you want Hermes to access.
 2. In the target Hermes profile's settings, open **Memory**, select
@@ -103,10 +105,35 @@ memory:
 
 Use literal values in each profile's own `.env`. The plugin requires HTTPS
 except on loopback and does not read shell exports, symlinks, template
-references or shared overrides. Direct OAuth sign-in and refresh are not
-implemented.
+references or shared overrides.
 
 </details>
+
+### Sign in with OAuth
+
+With BrainBro 1.4.0+, save the MCP URL (`https://your-host/api/mcp`) and
+choose **OAuth** under **Memory → BrainBro → Full config…**. Alternatively,
+set `BRAINBRO_AUTH=oauth` and `BRAINBRO_MCP_URL` in the profile's `.env`.
+OAuth ignores `BRAINBRO_API_TOKEN`. Reconcile pending writes before switching.
+
+On the agent host, use Hermes' Python interpreter in the installed plugin
+directory. Replace `PROFILE_HOME` with the profile's absolute path:
+
+```sh
+python -m brainbro_memory.auth login --home PROFILE_HOME
+```
+
+In the browser, grant Read and select specific collections. For writes also
+grant Capture and Edit. Whole-account access is refused. For a remote agent,
+add `--manual` and open the printed URL on your computer. Copy the final
+localhost address from the browser (a connection error is expected) into the
+hidden terminal prompt. Keep that URL out of chat and logs.
+
+Tokens refresh automatically before expiry or after one authentication
+rejection. To disconnect, run `python -m brainbro_memory.auth logout --home PROFILE_HOME`
+before changing the endpoint or authentication method. This revokes the
+connection and clears its local tokens. If BrainBro already revoked access,
+log out locally and sign in again. Verify in a fresh agent conversation.
 
 ### Verify the connection
 

@@ -30,10 +30,22 @@ CONFIG_SCHEMA = ProviderConfigSchema(
             group="Connection",
         ),
         ProviderField(
+            key="auth",
+            label="Authentication",
+            kind=KIND_SELECT,
+            default="token",
+            options=(
+                ProviderFieldOption("token", "Personal token"),
+                ProviderFieldOption("oauth", "OAuth"),
+            ),
+            description="For OAuth, save first, then run python -m brainbro_memory.auth login on the agent host.",
+            group="Connection",
+        ),
+        ProviderField(
             key="api_token",
             label="API token",
             kind=KIND_SECRET,
-            description="Create a personal token limited to the desired collections. Leave blank to keep it.",
+            description="For personal token mode only. Limit access to the desired collections. Leave blank to keep it.",
             group="Connection",
             # The provider writes the token in the same .env update as the other fields.
         ),

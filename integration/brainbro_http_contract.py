@@ -1,6 +1,7 @@
 """Run with the official BrainBro backend and real loopback HTTP."""
 
 from dataclasses import replace
+from urllib.parse import parse_qsl, urlsplit
 from uuid import uuid4
 
 import pytest
@@ -8,13 +9,48 @@ from apps.accounts.models import ApiToken, OAuthClient, Permission
 from apps.items.models import Collection, Item, NoteImage
 from apps.items.safe_http import Fetched
 from apps.mcp.models import CaptureKey
+from django.test import Client
 
 from brainbro_memory.client import BrainBroClient, BrainBroError, ErrorCode
 from brainbro_memory.config import Settings
 from brainbro_memory.management import NotebookManager
+from brainbro_memory.oauth import OAuthSession
 from brainbro_memory.official import OfficialAPI
 from brainbro_memory.outbox import fact_key
 from brainbro_memory.store import MemoryStore
+
+
+@pytest.mark.django_db(transaction=True)
+def test_oauth_http_contract(live_server, user, tmp_path):
+    collection = Collection.objects.create(owner=user, name="Authorized")
+    browser = Client()
+    browser.force_login(user)
+    config = Settings(live_server.url + "/api/mcp", "", str(collection.id), auth="oauth", timeout=5)
+
+    def consent(url):
+        parts = urlsplit(url)
+        answer = browser.post(
+            "/api/auth/oauth/authorize/",
+            {
+                **dict(parse_qsl(parts.query)),
+                "allow": True,
+                "permissions": ["read"],
+                "collection_ids": [str(collection.id)],
+            },
+            HTTP_HOST=parts.netloc,
+            content_type="application/json",
+        )
+        assert answer.status_code == 200
+        return answer.json()["redirect_to"]
+
+    session = OAuthSession.login(tmp_path, config, "http://127.0.0.1:8901/callback", consent)
+    store = MemoryStore(BrainBroClient(replace(config, oauth=session)), tmp_path, primary=True)
+    assert store.status()["ready"]
+    first = session.bearer(5)
+    assert session.bearer(5, rejected=first) != first
+    assert store.status()["ready"]
+    session.logout(5)
+    assert not ApiToken.objects.filter(owner=user, client__name="Hermes BrainBro").exists()
 
 
 def credential(user, collection, *, write=True):

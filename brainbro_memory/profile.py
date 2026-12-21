@@ -3,6 +3,7 @@
 import codecs
 import json
 import os
+from dataclasses import replace
 from io import StringIO
 from pathlib import Path
 from tempfile import NamedTemporaryFile
@@ -18,6 +19,7 @@ from hermes_constants import get_hermes_home, get_hermes_home_override
 
 from .client import BrainBroClient, BrainBroError, ErrorCode
 from .config import Settings, schema
+from .oauth import OAuthSession
 from .official import OfficialAPI
 from .outbox import fingerprint
 
@@ -67,7 +69,14 @@ def _profile_env(home: Path) -> dict[str, str]:
 
 def profile_settings(home: Path) -> Settings:
     """Use Hermes' dotenv parser and reject ambient, shared and aliased values."""
-    return Settings.from_reader(_profile_env(home).get)
+    return _bound_settings(home, _profile_env(home))
+
+
+def _bound_settings(home, values):
+    settings = Settings.from_reader(values.get)
+    if settings.auth == "oauth":
+        return replace(settings, oauth=OAuthSession.current(home, settings.url))
+    return settings
 
 
 def resolve_profile_settings(home: Path) -> Settings:
@@ -84,11 +93,15 @@ def resolve_profile_settings(home: Path) -> Settings:
         with _env_write_lock(path):
             # Another session or the administrator may have set it already.
             owned = _profile_env(home)
-            settings = Settings.from_reader(owned.get)
+            settings = _bound_settings(home, owned)
             if settings.collection_id:
                 return settings
             selected = OfficialAPI(BrainBroClient(settings)).discover_default()
-            if active_profile_home(expected_home=str(home)) != home or _profile_env(home) != owned:
+            if (
+                active_profile_home(expected_home=str(home)) != home
+                or _profile_env(home) != owned
+                or profile_settings(home) != settings
+            ):
                 raise ProfileError("BrainBro settings changed during collection discovery.")
             # Do not silently select a different destination for a profile
             # that already has queue or recall-guard state.
@@ -103,7 +116,7 @@ def resolve_profile_settings(home: Path) -> Settings:
             require_env_writable(name, "set")
             _replace_env_fields(path, {name: selected}, {**owned, name: selected})
             invalidate_env_cache()
-            return Settings.from_reader({**owned, name: selected}.get)
+            return replace(settings, collection_id=selected)
     except OSError:
         raise BrainBroError(
             "Could not save the default BrainBro collection.",
@@ -150,7 +163,12 @@ def write_profile_config(values: dict, hermes_home: str) -> None:
             if "${" in value or normalize_env_value_for_write(name, value) != value:
                 raise ValueError(f"{name} must be a literal single-line value.")
             require_env_writable(name, "set" if value else "remove")
-        if previous_url and candidate.url != previous_url and previous_token == candidate.token:
+        if (
+            previous_url
+            and candidate.url != previous_url
+            and previous_token
+            and previous_token == candidate.token
+        ):
             raise ValueError("Changing the MCP endpoint requires a new API token.")
         if updates:
             expected = {name: value for name, value in owned.items() if name not in updates}
