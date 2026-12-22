@@ -2,7 +2,7 @@
 
 ## Unreleased
 
-## [0.4.0] — 2026-12-21
+## [0.4.0] — 2026-12-22
 
 ### Added
 
@@ -23,6 +23,9 @@
 
 - Distinguish permission-check timeouts from file download timeouts.
 - Check blocked sync attempts before contacting BrainBro.
+- Show sign-in instructions in Desktop when a profile's OAuth connection
+  is missing or expired.
+- Withhold note history when a previous title matches a local suppression.
 - Preserve collapsed branches and prevent other note actions from discarding
   an open edit in Desktop.
 
@@ -30,6 +33,8 @@
 
 - Run the Hermes contract in CI against Hermes 1.0.0 only. The declared
   minimum remains 0.23.6.
+- Verify the minimum Hermes version in the update feed against the plugin
+  manifest using Hermes' bundled YAML parser.
 
 ## [0.3.0] — 2026-12-21
 
