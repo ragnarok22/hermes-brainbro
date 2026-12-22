@@ -24,36 +24,111 @@ import files as an installation probe or change permissions to enable them.
   to bypass reconciliation. Review old mirrored USER.md notes and pending
   user-profile operations with the user; do not automatically send them.
 
-## 2. Install the reviewed revision
+## 2. Install or update a stable release
 
-For a normal installation or upgrade, use the latest compatible **stable release**,
-not the head of `main`.
+Use a **tracked Git install** for new profiles so Hermes can check for
+releases. Keep existing pins unless the user approves a change. Examples
+use `-p PROFILE`; omit it for the default profile. Set `PROFILE_HOME` to
+the absolute path confirmed in step 1. Check `--help` on the installed
+Hermes version before using these commands.
 
 - Read the [latest stable release](https://github.com/ragnarok22/hermes-brainbro/releases/latest)
   and its [update feed](https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml).
   Confirm the release is published, not a draft or prerelease.
-- Read `version`, `min_hermes` and `artifacts.git` from the feed. Check that
-  the installed Hermes version meets the minimum and that the full commit SHA
-  matches the release tag's commit. Check the manifest at that revision.
-- Use that SHA as `REVIEWED_SHA`. If the user requests a specific published
-  version, resolve its tag to the exact commit and verify compatibility instead.
-  Do not downgrade an existing installation without explicit approval.
-- If no compatible stable release or verifiable feed is available, stop and
-  report the blocker. Do not silently install from `main`. Only use a branch
-  or unreleased commit when the user explicitly requests testing it; resolve
-  it to a full SHA first.
+- Check `version`, `min_hermes` and `artifacts.git` against the release tag's
+  **commit** (peel annotated tags) and its `plugin.yaml`. Verify Hermes meets
+  the minimum. The manifest's `update_url` must be exactly
+  `https://github.com/ragnarok22/hermes-brainbro/releases/latest/download/latest.yml`.
+  Use the full commit SHA as `REVIEWED_SHA`. Stop on missing or inconsistent
+  evidence. Never silently downgrade or install unreleased code.
+- Run `hermes -p PROFILE plugins list --user --plain` and
+  `hermes -p PROFILE plugins auto-update`. If automatic installation is on,
+  pause and explain that `hermes -p PROFILE plugins auto-update off` requires
+  approval because it affects every plugin in the profile. A check interval
+  of zero disables scheduled checks. Manual checks remain available.
 
-For a named profile:
+### New tracked install
+
+Compare `git ls-remote https://github.com/ragnarok22/hermes-brainbro.git HEAD`
+with `REVIEWED_SHA`. If they differ, [install from the release tag](#install-from-a-release-tag).
+If they match, install without `--ref` and leave the plugin disabled for verification:
 
 ```sh
-hermes -p PROFILE plugins install ragnarok22/hermes-brainbro --ref REVIEWED_SHA
-hermes -p PROFILE plugins enable brainbro
+hermes -p PROFILE plugins install ragnarok22/hermes-brainbro --no-enable
+hermes -p PROFILE plugins check-updates --json
 ```
 
-For an update use `--force --ref REVIEWED_SHA` and verify the installed SHA.
-For the default profile omit `-p PROFILE`. Check command help in the installed
-Hermes version before running it. Keep Agent and Desktop revisions aligned;
-install Desktop separately on its host when the user asks for it.
+For `brainbro`, verify `current`, `latest` and the output of
+`git -C "$PROFILE_HOME/plugins/brainbro" rev-parse HEAD` all equal `REVIEWED_SHA`.
+Stop on a mismatch, `needs_fixing` or any error. Only after verification
+run `hermes -p PROFILE plugins enable brainbro`.
+
+### Install from a release tag
+
+For a fresh install when the default branch differs, clone the verified tag
+into a private staging directory outside `plugins/`. Replace `RELEASE_TAG`
+with the stable tag:
+
+```sh
+STAGE=$(mktemp -d)
+git clone --depth 1 --branch RELEASE_TAG https://github.com/ragnarok22/hermes-brainbro.git "$STAGE/brainbro"
+git -C "$STAGE/brainbro" rev-parse HEAD
+```
+
+Verify the SHA and `update_url` before running
+`hermes -p PROFILE plugins validate "$STAGE/brainbro"`. Review any warnings
+and stop on failure. Move the verified checkout, including `.git`, into the
+vacant `$PROFILE_HOME/plugins/brainbro` path. With the user's approval of
+the official feed, run:
+
+```sh
+hermes -p PROFILE plugins adopt brainbro
+hermes -p PROFILE plugins trust-update-url brainbro
+hermes -p PROFILE plugins check-updates --json
+```
+
+Apply the same checks and enable step as in [New tracked install](#new-tracked-install).
+
+### Update a tracked install
+
+Run `hermes -p PROFILE plugins check-updates --json`. If the feed needs
+trust, inspect the installed `update_url` first. Only with an exact match
+and user approval run `hermes -p PROFILE plugins trust-update-url brainbro`
+and check again. Stop on errors, local edits, an unexpected source or a
+`latest` SHA different from `REVIEWED_SHA`. If already current, skip the update.
+
+Review the release with the user. After approval, run
+`hermes -p PROFILE plugins update brainbro`. Repeat the SHA and feed checks
+above. Keep Agent and Desktop revisions aligned; update a separate Desktop
+installation on its host only when requested. Preserve existing settings
+and verify the running agent in step 4.
+
+### Pinned installs
+
+`git pinned@…` means Hermes skips update checks for this plugin. For an
+explicit pin or rollback, verify the requested release's own tag, feed and
+compatibility. Use `hermes -p PROFILE plugins install ragnarok22/hermes-brainbro --ref REVIEWED_SHA --no-enable`
+for a new pin. To move an existing pin, use `--force --ref REVIEWED_SHA`
+after approval. Verify the checkout's full SHA directly; enable new installs
+and validate the running agent as below.
+
+### Switch from a pin to tracked updates
+
+Hermes 1.0.0 retains the pin on a forced reinstall without `--ref`. Only
+migrate with explicit permission to remove and reinstall. Never edit Hermes'
+install metadata by hand.
+
+1. Complete step 1, save local plugin files and record the old SHA, provider
+   and memory flags. Verify the new release and plan the reinstall first.
+2. Pause writes. If BrainBro is primary, [restore native memory](#7-acceptance-and-rollback)
+   before removal. Stop the target gateway during the switch.
+3. Run `hermes -p PROFILE plugins remove brainbro`. This removes the plugin
+   directory and can reset `memory.provider`. Preserve `brainbro-memory/`,
+   `.env` and the native files.
+4. Follow [New tracked install](#new-tracked-install). Recheck the provider,
+   credentials and permissions, restart the gateway and validate in a fresh
+   session. Restore primary mode only after verification. If migration fails,
+   keep native memory available and offer to reinstall the saved revision.
 
 ## 3. Configure the profile without exposing credentials
 

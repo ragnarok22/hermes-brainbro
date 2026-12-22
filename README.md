@@ -24,26 +24,45 @@ OAuth, note history and importing files from URLs require BrainBro **1.4.0+**.
 **With your agent:** paste this prompt into Hermes and follow its setup flow:
 
 ```text
-Install Hermes BrainBro following https://raw.githubusercontent.com/ragnarok22/hermes-brainbro/main/INSTRUCTION.md
+Install the latest stable Hermes BrainBro with update checks. Ask before applying updates. Follow https://raw.githubusercontent.com/ragnarok22/hermes-brainbro/main/INSTRUCTION.md
 ```
 
-**From the CLI:** replace `RELEASE_SHA` with the full commit SHA of the
-[stable release][stable-release] you reviewed:
+**From the CLI:** use a tracked Git install so Hermes can tell you about new
+stable releases. For a named profile, put `-p my-profile` immediately after
+`hermes` in every command. Already installed? See [Updates](#updates).
+
+1. Check the [latest stable release][stable-release] and its [update feed][update-feed].
+   Confirm the tag points to the full commit in `artifacts.git` and your
+   Hermes version meets `min_hermes`.
+2. Run `hermes plugins auto-update`. On Hermes 1.0.0, the gateway checks
+   every 24 hours by default. To review each update, leave automatic
+   installation **off**. `hermes plugins auto-update off` applies to every
+   plugin in this profile.
+3. The installer starts from the default branch. Compare its commit with
+   `artifacts.git`:
 
 ```bash
-hermes plugins install ragnarok22/hermes-brainbro --ref RELEASE_SHA
-hermes plugins enable brainbro
+git ls-remote https://github.com/ragnarok22/hermes-brainbro.git HEAD
 ```
 
-For a named profile, put `-p my-profile` immediately after `hermes` in each
-command. Both the plugin and the memory provider use the ID `brainbro`.
+If they differ, use [the verified tag procedure](INSTRUCTION.md#install-from-a-release-tag)
+to keep update checks without installing unreleased code. If they match, run:
+
+```bash
+hermes plugins install ragnarok22/hermes-brainbro --no-enable
+hermes plugins check-updates --json
+```
+
+For `brainbro`, verify that `current` and `latest` both match `artifacts.git`
+and `needs_fixing` is empty. Stop if they differ or the check fails. Then run
+`hermes plugins enable brainbro` and [set up the profile](#set-up-a-profile).
 
 <details>
 <summary>Install from Hermes Market or a local directory</summary>
 
 In **Hermes Market → Install from Git**, enter `ragnarok22/hermes-brainbro`
-and select **Agent** on the backend that will run the plugin. BrainBro is
-available as a Git install rather than through the curated catalog.
+and select **Agent** on the backend that will run the plugin. Confirm the
+reviewed commit matches the stable feed before installing.
 
 For a directory install, clone a reviewed revision into `plugins/brainbro`
 under the active profile's Hermes home. No Python package installation is
@@ -279,16 +298,35 @@ numbered label.
 
 ## Updates
 
-- **Pinned Git install:** reinstall the [reviewed release][stable-release]
-  with `hermes plugins install ragnarok22/hermes-brainbro --force --ref RELEASE_SHA`.
-- **Unpinned Git install:** run `hermes plugins check-updates`, then
-  `hermes plugins update brainbro`. If prompted, verify the [stable update
-  feed][update-feed] before approving it with `hermes plugins trust-update-url brainbro`.
-  Unpinned initial installs track the default branch.
-- **Separate Desktop install:** reinstall the same reviewed revision through
-  Hermes Market on the Desktop host.
+Run `hermes plugins list --user --plain` on the agent host to check the
+source of `brainbro`. Use the same profile as for installation.
 
-Restart the plugin host and [verify in a fresh agent session](#verify-the-connection).
+**Tracked Git (`git`).** Run `hermes plugins check-updates --json`. If
+Hermes reports a missing or changed feed, verify `update_url` in the installed
+`plugin.yaml` matches the [official feed][update-feed] exactly before running
+`hermes plugins trust-update-url brainbro`. Then repeat the check.
+
+When `update_available` is true, confirm `latest` matches the feed's
+`artifacts.git` and review the [release][stable-release]. To apply it:
+
+```bash
+hermes plugins update brainbro
+hermes plugins check-updates --json
+```
+
+Confirm `current` matches the approved commit.
+
+**Pinned Git (`git pinned@…`).** Hermes skips release checks for installs
+made with `--ref`. To keep the pin and move it to a reviewed release, use
+`hermes plugins install ragnarok22/hermes-brainbro --force --ref RELEASE_SHA`
+with its full commit SHA. To receive update notices instead, follow the
+[migration steps](INSTRUCTION.md#switch-from-a-pin-to-tracked-updates).
+Reinstalling with `--force` alone keeps the pin. Removing the plugin can
+reset the memory provider, so back up the profile first.
+
+After any update, bring a separate [Desktop install](#hermes-desktop) to the
+same revision through Hermes Market. Restart the plugin host and
+[verify in a fresh agent session](#verify-the-connection).
 
 ## Troubleshooting
 

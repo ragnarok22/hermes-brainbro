@@ -2,6 +2,12 @@
 
 ## Unreleased
 
+### Changed
+
+- Recommend tracked Git installs so Hermes can check for stable releases.
+  Explain how to review updates before applying them and how to migrate
+  existing pinned installs.
+
 ## [0.4.0] — 2026-12-22
 
 ### Added

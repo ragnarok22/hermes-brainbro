@@ -47,37 +47,52 @@ def main() -> None:
         "notes_url": f"https://github.com/{REPO}/releases/tag/{args.tag}",
     }
     (args.output / "latest.yml").write_text(yaml.safe_dump(feed, sort_keys=False), encoding="utf-8")
+    docs = f"https://github.com/{REPO}/blob/{args.sha}"
     notes = f"""## Installation with your agent
 
 Copy and paste into Hermes:
 
 ```text
-Install Hermes BrainBro following https://raw.githubusercontent.com/{REPO}/{args.sha}/INSTRUCTION.md
+Install the latest stable Hermes BrainBro with update checks. Ask before applying updates. Follow https://raw.githubusercontent.com/{REPO}/{args.sha}/INSTRUCTION.md
 ```
 
-## Manual installation
+## Tracked Git installation
+
+Add `-p my-profile` after `hermes` for a named profile. Check
+`hermes plugins auto-update` and leave automatic installation off to
+review each release.
+
+For a new install, check the [stable feed]({manifest["update_url"]}) and
+`git ls-remote https://github.com/{REPO}.git HEAD`. If both point to
+`{args.sha}` ({args.tag}), run:
 
 ```sh
-hermes plugins install {REPO} --ref {args.sha}
-hermes plugins enable brainbro
+hermes plugins install {REPO} --no-enable
+hermes plugins check-updates --json
 ```
 
-Add `-p my-profile` after `hermes` to target a named profile.
-Follow [INSTRUCTION.md](https://github.com/{REPO}/blob/{args.sha}/INSTRUCTION.md)
-for configuration and verified activation.
+Verify `current` and `latest` match that commit before running
+`hermes plugins enable brainbro`. If the branch has moved ahead, use the
+[verified tag instructions]({docs}/INSTRUCTION.md#install-from-a-release-tag).
 
-## Upgrade or roll back a pinned install
+## Already tracking releases?
+
+Run `hermes plugins check-updates --json` and [review the proposed update]({docs}/README.md#updates)
+before running `hermes plugins update brainbro`.
+Restart the plugin host and verify in a fresh agent session.
+
+## Already pinned?
+
+Hermes skips checks for Git installs made with `--ref`.
+[Switch to tracked updates]({docs}/INSTRUCTION.md#switch-from-a-pin-to-tracked-updates)
+or keep the pin and explicitly move it to this release:
 
 ```sh
 hermes plugins install {REPO} --force --ref {args.sha}
 ```
 
-Pinned installs remain pinned. Tracked Git installs with a trusted update feed
-can use the native Hermes update commands. Restart the gateway or plugin host
-after updating, and validate a fresh agent session before changing memory modes.
-
-[Setup and Desktop instructions](https://github.com/{REPO}/blob/{args.sha}/README.md) ·
-[Changelog](https://github.com/{REPO}/blob/{args.sha}/CHANGELOG.md)
+[Setup and Desktop instructions]({docs}/README.md) ·
+[Changelog]({docs}/CHANGELOG.md)
 """
     (args.output / "release-notes.md").write_text(notes, encoding="utf-8")
 
